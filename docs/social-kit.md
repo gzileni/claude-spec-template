@@ -17,7 +17,7 @@
 >
 > A fine turno un hook esegue i test. Se falliscono, si torna al lavoro.
 >
-> L'idea dei revisori viene da un articolo di GitHub sulla code review di Copilot. È una prima versione: non ho ancora misure su progetti reali, e i riscontri servono proprio a questo.
+> L'idea dei revisori viene da un articolo di GitHub sulla code review di Copilot. L'ho già provato su progetti veri, ma non ho numeri pubblicati: i riscontri servono proprio a questo.
 >
 > https://gzileni.github.io/claude-spec-template/
 >
