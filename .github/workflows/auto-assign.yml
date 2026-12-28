@@ -1,0 +1,25 @@
+# Assigns new issues and pull requests to the repository owner. Skipped in organizations, which cannot be assignees.
+name: auto-assign
+on:
+  issues:
+    types: [opened]
+  pull_request:
+    types: [opened]
+permissions: {}
+jobs:
+  assign:
+    # A pull request from a fork gets a read-only token, so it is skipped.
+    if: >-
+      github.event.repository.owner.type == 'User' &&
+      (github.event_name == 'issues' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - run: gh api "repos/$REPO/issues/$NUMBER/assignees" -f "assignees[]=$OWNER" --silent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}

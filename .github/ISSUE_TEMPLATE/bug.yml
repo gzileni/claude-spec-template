@@ -1,0 +1,28 @@
+name: Bug
+description: Qualcosa non funziona
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: Che cosa succede, e che cosa ti aspettavi
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Come riprodurlo
+      description: I comandi esatti, o i passaggi. Se non è sempre riproducibile, scrivi quanto spesso accade.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Errore o log
+      description: Togli password, token e dati personali.
+      render: text
+  - type: input
+    id: env
+    attributes:
+      label: Versione e ambiente
+      placeholder: commit o versione, sistema operativo

@@ -1,0 +1,24 @@
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Quality gate tests
+        run: python3 -m unittest discover -s tests/template
+      # Add here the setup of your stack (setup-node, setup-uv, setup-dotnet...).
+      - name: Project checks
+        run: |
+          code=0; scripts/check || code=$?
+          if [ "$code" = 3 ]; then
+            echo "::warning::scripts/check has nothing to run: no project check was verified."
+            exit 0
+          fi
+          exit "$code"

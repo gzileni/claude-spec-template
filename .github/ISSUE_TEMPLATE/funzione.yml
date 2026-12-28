@@ -1,0 +1,15 @@
+name: Funzione
+description: Una proposta, da cui può partire una specifica
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Quale problema risolve, e per chi
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Come si capisce che funziona
+      description: Uno o più esempi concreti, con il risultato atteso.

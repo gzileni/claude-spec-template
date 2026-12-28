@@ -1,0 +1,15 @@
+.claude/state/
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
+.env
+.env.*
+!.env.example
+.DS_Store
+__pycache__/
+.venv/
+node_modules/
+bin/
+obj/
+dist/
+coverage/

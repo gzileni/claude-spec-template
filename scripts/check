@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# The one command that says whether this repository is healthy. Used by the Stop hook, the subagents and CI.
+# Exit 0: everything passed. Exit 3: nothing to run. Anything else: a check failed.
+# It must not modify files (use `ruff format --check`, not `ruff format`).
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+
+# Your commands, one per line. When empty, they are detected from the files in the root.
+COMMANDS='
+'
+
+has_script() { node -e 'process.exit((require("./package.json").scripts||{})[process.argv[1]]?0:1)' "$1" 2>/dev/null; }
+
+detect() {
+  if [ -f Makefile ] && grep -qE '^check:' Makefile; then echo "make check"; return; fi
+  if [ -f package.json ]; then
+    pm=npm; [ -f pnpm-lock.yaml ] && pm=pnpm; [ -f yarn.lock ] && pm=yarn
+    for s in lint typecheck test; do has_script "$s" && echo "$pm run $s"; done
+  fi
+  if [ -f pyproject.toml ]; then
+    run=""; [ -f uv.lock ] && run="uv run "
+    grep -q '^\[tool\.ruff' pyproject.toml && echo "${run}ruff check ." && echo "${run}ruff format --check ."
+    grep -q '^\[tool\.mypy' pyproject.toml && echo "${run}mypy ."
+    echo "${run}python -m pytest -q"
+  fi
+  if ls ./*.sln ./*.slnx ./*.csproj >/dev/null 2>&1; then echo "dotnet test --nologo"; fi
+  if [ -f go.mod ]; then echo "go vet ./..."; echo "go test ./..."; fi
+  if [ -f Cargo.toml ]; then echo "cargo test --quiet"; fi
+}
+
+list=$(printf '%s\n' "$COMMANDS" | grep -vE '^[[:space:]]*(#|$)')
+[ -n "$list" ] || list=$(detect)
+if [ -z "$list" ]; then
+  echo "scripts/check: no checks configured or detected."
+  exit 3
+fi
+
+failed=0
+while IFS= read -r cmd; do
+  echo "==> $cmd"
+  if bash -c "$cmd" </dev/null; then echo "ok: $cmd"; else echo "FAILED: $cmd"; failed=1; fi
+done <<< "$list"
+exit $failed
