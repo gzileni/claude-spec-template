@@ -10,7 +10,7 @@ Template di repository per [Claude Code](https://code.claude.com/docs) e [Spec K
 [![licenza MIT](https://img.shields.io/badge/licenza-MIT-black)](LICENSE)
 [![Spec Kit 1.5.1](https://img.shields.io/badge/Spec%20Kit-1.5.1-00853f)](https://github.com/github/spec-kit)
 
-[Sito](https://gzileni.github.io/claude-spec-template/) · [Usa il template](https://github.com/gzileni/claude-spec-template/generate) · [Segnala un problema](https://github.com/gzileni/claude-spec-template/issues)
+[Sito](https://gzileni.github.io/claude-spec-template/) · [Articolo e video](https://agentengineering.it/blog/chi-corregge-il-bug-claude-spec-template/) · [Usa il template](https://github.com/gzileni/claude-spec-template/generate) · [Segnala un problema](https://github.com/gzileni/claude-spec-template/issues)
 
 <a href="https://gzileni.github.io/claude-spec-template/"><img src="site/social-card.png" alt="Il percorso di un bug: causa, test rosso, correzione, controllo, tre revisori in parallelo, verifica, fatto" width="820"></a>
 
@@ -18,11 +18,34 @@ Template di repository per [Claude Code](https://code.claude.com/docs) e [Spec K
 
 ## Indice
 
-[Il problema](#il-problema) · [Per iniziare](#per-iniziare) · [Che cosa parte da solo](#che-cosa-parte-da-solo) · [I subagent](#i-subagent) · [Il flusso di un bug](#il-flusso-di-un-bug) · [Il gate](#il-gate) · [La revisione](#la-revisione) · [Le specifiche](#le-specifiche) · [Personalizzare](#personalizzare) · [Problemi comuni](#problemi-comuni) · [Limiti](#limiti) · [Struttura](#struttura)
+[Il problema](#il-problema) · [La logica](#la-logica) · [Per iniziare](#per-iniziare) · [Che cosa parte da solo](#che-cosa-parte-da-solo) · [I subagent](#i-subagent) · [Il flusso di un bug](#il-flusso-di-un-bug) · [Il gate](#il-gate) · [La revisione](#la-revisione) · [Le specifiche](#le-specifiche) · [Personalizzare](#personalizzare) · [Problemi comuni](#problemi-comuni) · [Limiti](#limiti) · [Struttura](#struttura)
 
 ## Il problema
 
 Un agente che scrive la correzione, scrive il test e poi giudica il proprio lavoro tende a confermarsi. Questo template separa i ruoli, e affida a un hook la parte che non deve dipendere dal modello: eseguire i test.
+
+Già provato su progetti veri.
+
+## La logica
+
+```mermaid
+flowchart LR
+  U([La tua richiesta]) --> C[CLAUDE.md<br/>sceglie la strada]
+  C -- errore --> B[bugfix<br/>causa, test, correzione]
+  C -- funzione nuova --> S[Spec Kit<br/>specifica, piano, codice]
+  C -- modifica piccola --> P[correzione diretta]
+  C -- domanda --> R([Risposta])
+  B & S & P --> G{Gate<br/>test, poi revisione}
+  G -- manca qualcosa --> C
+  G -- passa --> D([Fatto])
+  G -. errore che può ripetersi .-> M[(review-context.md)]
+  M -.-> B & G
+```
+
+- **Una frase in ingresso**: `CLAUDE.md` smista la richiesta.
+- **Ognuno al suo posto**: le procedure sono in `.claude/skills/`, i ruoli e i loro limiti in `.claude/agents/`.
+- **Un'unica uscita**: il codice cambiato passa dal gate, qualunque strada abbia preso. `scripts/check` è l'unica definizione di «passa».
+- **Una memoria**: gli errori che possono ripetersi finiscono in `.claude/review-context.md`, che investigatore e revisori rileggono.
 
 ## Per iniziare
 
@@ -170,7 +193,7 @@ Il repository include anche CI (`check.yml`), assegnazione automatica di issue e
 
 ## Limiti
 
-- Non ci sono ancora misure su progetti reali. I 23 test coprono il gate e la coerenza dei file, non il comportamento degli agenti.
+- È già provato su progetti veri, ma non ci sono numeri pubblicati su bug trovati o tempo risparmiato. I 23 test coprono il gate e la coerenza dei file, non il comportamento degli agenti.
 - L'hook verifica che una revisione sia stata registrata per quel codice, con abbastanza revisori. Non sa se è stata fatta bene.
 - I limiti di modifica non valgono per i comandi di shell: riducono gli errori, non sono una sandbox. Vedi [SECURITY.md](SECURITY.md).
 - Per una garanzia vera, rendi obbligatorio il controllo `check` nella protezione del ramo.
