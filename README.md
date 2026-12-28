@@ -1,5 +1,7 @@
 <div align="center">
 
+**Italiano** · [English](README.en.md)
+
 # claude-spec-template
 
 **Chi corregge il bug non si dà ragione da solo.**
@@ -10,9 +12,11 @@ Template di repository per [Claude Code](https://code.claude.com/docs) e [Spec K
 [![licenza MIT](https://img.shields.io/badge/licenza-MIT-black)](LICENSE)
 [![Spec Kit 1.5.1](https://img.shields.io/badge/Spec%20Kit-1.5.1-00853f)](https://github.com/github/spec-kit)
 
-[Sito](https://gzileni.github.io/claude-spec-template/) · [Articolo e video](https://agentengineering.it/blog/chi-corregge-il-bug-claude-spec-template/) · [Usa il template](https://github.com/gzileni/claude-spec-template/generate) · [Segnala un problema](https://github.com/gzileni/claude-spec-template/issues)
+[Sito](https://gzileni.github.io/claude-spec-template/) · [Articolo](https://agentengineering.it/blog/chi-corregge-il-bug-claude-spec-template/) · [Usa il template](https://github.com/gzileni/claude-spec-template/generate) · [Segnala un problema](https://github.com/gzileni/claude-spec-template/issues)
 
-<a href="https://gzileni.github.io/claude-spec-template/"><img src="site/social-card.png" alt="Il percorso di un bug: causa, test rosso, correzione, controllo, tre revisori in parallelo, verifica, fatto" width="820"></a>
+<a href="https://agentengineering.it/videos/claude-spec-template-it.mp4"><img src="site/video-play-it.jpg" alt="Guarda il video: il percorso di un bug, dalla causa al test rosso, correzione, controllo, tre revisori in parallelo, verifica, fatto" width="820"></a>
+
+[Guarda il video](https://agentengineering.it/videos/claude-spec-template-it.mp4) (85 secondi, senza audio)
 
 </div>
 

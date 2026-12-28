@@ -6,6 +6,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Template di repository per Claude Code e Spec Kit. Sei subagent dividono diagnosi, test, correzione e revisione; un hook esegue i test a fine turno.">
 <link rel="canonical" href="https://gzileni.github.io/claude-spec-template/">
+<link rel="alternate" hreflang="it" href="https://gzileni.github.io/claude-spec-template/">
+<link rel="alternate" hreflang="en" href="https://gzileni.github.io/claude-spec-template/en/">
+<link rel="alternate" hreflang="x-default" href="https://gzileni.github.io/claude-spec-template/">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="it_IT">
 <meta property="og:title" content="Chi corregge il bug non si dà ragione da solo">
@@ -17,76 +20,17 @@
 <meta property="og:image:alt" content="Mappa in stile metropolitana: segnalazione, causa, test, correzione, controllo, tre revisori in parallelo, verifica, fatto.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<style>
-@font-face{font-family:Figtree;src:url(figtree.woff2) format("woff2");font-weight:400 800;font-display:swap}
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--ink:light-dark(#111,#f2f4f7);--mute:light-dark(#555c66,#a9b1bd);--line:light-dark(#d9dde3,#2b323d);--red:light-dark(#e6261f,#ff5a50);--blue:light-dark(#0a5cff,#6b9dff);--amber:#ffb400;--green:light-dark(#00853f,#2fc57a)}
-*{box-sizing:border-box;min-width:0}
-html{scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
-header,section,footer{padding:clamp(32px,5vw,72px) max(5vw,16px)}
-header>*,section>*,footer>*{max-width:1240px;margin-inline:auto}
-h1,h2,h3{line-height:1.08;letter-spacing:-.02em;margin:0;text-wrap:balance}
-h1{font-size:clamp(34px,5vw,52px);font-weight:800;max-width:17em}
-h2{font-size:clamp(28px,3.6vw,40px);font-weight:800}
-h3{font-size:20px;font-weight:800;letter-spacing:0}
-p{margin:.7em auto}p>*{max-width:none}
-.t{max-width:1240px}.t>p{max-width:66ch;margin-inline:0}
-a{color:inherit;text-underline-offset:3px}
-code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em}
-code{overflow-wrap:anywhere}
-.lead{font-size:20px;color:var(--mute)}
-.go{display:flex;flex-wrap:wrap;gap:12px;margin-top:22px}
-.b{display:inline-flex;align-items:center;min-height:46px;padding:0 20px;border:2px solid var(--ink);border-radius:23px;background:none;color:inherit;font:700 16px Figtree,system-ui,sans-serif;text-decoration:none;cursor:pointer}
-.b.on{background:var(--ink);color:var(--bg)}
-.b:hover{border-color:var(--red)}
-:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
-.map{display:block;width:100%;height:auto;margin-top:clamp(20px,3vw,40px)}
-.map path{fill:none;stroke-width:14;stroke-linejoin:round;stroke-linecap:round}
-.map circle{fill:var(--bg);stroke:var(--ink);stroke-width:6}
-.map text{fill:var(--ink);font:800 21px Figtree,system-ui,sans-serif;text-anchor:middle}
-.map .s{font-weight:500;font-size:17px;fill:var(--mute)}
-.stops{display:none;list-style:none;padding:0;margin-top:28px}
-.stops li{position:relative;padding:0 0 22px 40px}
-.stops li::before{content:"";position:absolute;left:9px;top:12px;bottom:-12px;width:10px;background:var(--red)}
-.stops li:last-child::before{display:none}
-.stops li::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border:5px solid var(--ink);border-radius:50%;background:var(--bg)}
-.stops b{display:block}.stops span{color:var(--mute)}
-.stops .p::before{background:linear-gradient(90deg,var(--blue) 33%,var(--red) 33% 66%,var(--amber) 66%);left:5px;width:18px}
-.rule{border-top:1px solid var(--line)}
-.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px;margin-top:30px}
-.three>div{border-top:10px solid var(--c);padding-top:16px}
-.three p{margin:.5em 0}
-.red{background:#c9150f;color:#fff}
-.red .big{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px;margin-top:28px}
-.big strong{display:block;font-size:clamp(48px,7vw,84px);line-height:1;font-weight:800;letter-spacing:-.03em}
-table{width:100%;border-collapse:collapse;margin-top:24px}
-th,td{text-align:left;padding:13px 16px 13px 0;border-bottom:1px solid var(--line);vertical-align:top}
-th{font-size:15px;color:var(--mute);font-weight:600}
-.bars{display:grid;gap:18px;margin-top:26px}
-.bar{display:grid;grid-template-columns:6.5em minmax(0,1fr);gap:4px 16px;align-items:center}
-.bar b{font-size:20px}.bar p{grid-column:2;margin:0;color:var(--mute)}
-.bar div{display:flex;gap:6px}
-.bar i{flex:0 1 74px;height:34px;border-radius:17px;background:var(--c);color:var(--k,#fff);font:700 14px/34px Figtree,system-ui,sans-serif;text-align:center}
-.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(28px,5vw,72px)}
-pre{background:#0e1116;color:#f2f4f7;padding:20px;border-radius:10px;overflow-x:auto;line-height:1.7;margin:16px 0;border:1px solid var(--line)}
-.flow{display:flex;flex-wrap:wrap;gap:10px 0;list-style:none;padding:0;margin:26px 0 0}
-.flow li{flex:1 1 130px;border-top:10px solid var(--green);padding:12px 12px 0 0;font-weight:700}
-.flow span{display:block;font-weight:400;color:var(--mute)}
-.lim{padding-left:1.1em;margin-bottom:0}.lim li{margin-bottom:.7em}
-footer{border-top:10px solid var(--red)}
-@media(max-width:900px){.map{display:none}.stops{display:block}.three,.two{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:600px){.red .big{grid-template-columns:minmax(0,1fr);gap:20px}.bar{grid-template-columns:minmax(0,1fr)}.bar p{grid-column:1}
-thead{display:none}tr{display:block;padding:12px 0;border-bottom:1px solid var(--line)}td{display:block;border:0;padding:2px 0}td:nth-child(3)::before{content:"Può modificare: ";color:var(--mute)}td:nth-child(4)::before{content:"Modello: ";color:var(--mute)}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
+  <p class="lang"><a href="en/" lang="en" hreflang="en">English</a></p>
   <h1>Chi corregge il bug non si dà ragione da solo</h1>
   <div class="t">
     <p class="lead">Un template di repository per Claude Code e Spec Kit. Sei subagent si dividono diagnosi, test, correzione e revisione. A fine turno un hook esegue i test: se falliscono, Claude riprende a lavorare.</p>
     <div class="go">
       <a class="b on" href="https://github.com/gzileni/claude-spec-template/generate">Usa il template</a>
+      <a class="b" href="#video">Guarda il video</a>
       <a class="b" href="https://github.com/gzileni/claude-spec-template">Vedi il codice</a>
     </div>
   </div>
@@ -120,6 +64,15 @@ thead{display:none}tr{display:block;padding:12px 0;border-bottom:1px solid var(-
     <li><b>Fatto</b></li>
   </ol>
 </header>
+
+<section class="rule" id="video">
+  <h2>Il template in 85 secondi</h2>
+  <div class="t"><p>La logica del repository, il percorso di un bug e il controllo di fine turno. Il video è senza audio. Per i dettagli c'è l'<a href="https://agentengineering.it/blog/chi-corregge-il-bug-claude-spec-template/">articolo completo</a>.</p></div>
+  <video class="vid" controls muted playsinline preload="none" width="1920" height="1080" poster="video-it.jpg" aria-label="Video di presentazione di claude-spec-template, senza audio">
+    <source src="https://agentengineering.it/videos/claude-spec-template-it.mp4" type="video/mp4">
+    <a href="https://agentengineering.it/videos/claude-spec-template-it.mp4">Guarda il video</a>
+  </video>
+</section>
 
 <section class="rule">
   <h2>Tu descrivi il lavoro, il flusso parte da lì</h2>
