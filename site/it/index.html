@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>claude-spec-template: debug, test e revisione con subagent</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Template di repository per Claude Code e Spec Kit. Sei subagent dividono diagnosi, test, correzione e revisione; un hook esegue i test a fine turno.">
+<link rel="canonical" href="https://gzileni.github.io/claude-spec-template/it/">
+<link rel="alternate" hreflang="it" href="https://gzileni.github.io/claude-spec-template/it/">
+<link rel="alternate" hreflang="en" href="https://gzileni.github.io/claude-spec-template/">
+<link rel="alternate" hreflang="x-default" href="https://gzileni.github.io/claude-spec-template/">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="it_IT">
+<meta property="og:title" content="Chi corregge il bug non si dà ragione da solo">
+<meta property="og:description" content="Template open source per Claude Code e Spec Kit: sei subagent per diagnosi, test, correzione e revisione, e un hook che esegue i test a fine turno.">
+<meta property="og:url" content="https://gzileni.github.io/claude-spec-template/it/">
+<meta property="og:image" content="https://gzileni.github.io/claude-spec-template/social-card.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Mappa in stile metropolitana: segnalazione, causa, test, correzione, controllo, tre revisori in parallelo, verifica, fatto.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header>
+  <p class="lang"><a href="../" lang="en" hreflang="en" title="English"><img src="../flag-gb.svg" alt="English" width="30" height="20"></a></p>
+  <h1>Chi corregge il bug non si dà ragione da solo</h1>
+  <div class="t">
+    <p class="lead">Un template di repository per Claude Code e Spec Kit. Sei subagent si dividono diagnosi, test, correzione e revisione. A fine turno un hook esegue i test: se falliscono, Claude riprende a lavorare.</p>
+    <div class="go">
+      <a class="b on" href="https://github.com/gzileni/claude-spec-template/generate">Usa il template</a>
+      <a class="b" href="#video">Guarda il video</a>
+      <a class="b" href="https://github.com/gzileni/claude-spec-template">Vedi il codice</a>
+    </div>
+  </div>
+
+  <svg class="map" viewBox="0 0 1240 370" role="img" aria-label="Percorso di un bug: segnalazione, causa, test che fallisce, correzione, controllo, tre revisori in parallelo, verifica, fatto. Un difetto confermato torna alla correzione.">
+    <path d="M1010 165V270L980 300H565L535 270V165" stroke="var(--line)"/>
+    <path d="M700 165H745L805 85H905L965 165H1010" stroke="var(--blue)"/>
+    <path d="M700 165H745L805 245H905L965 165H1010" stroke="var(--amber)"/>
+    <path d="M70 165H1170" stroke="var(--red)"/>
+    <circle cx="70" cy="165" r="13"/><circle cx="215" cy="165" r="13"/><circle cx="375" cy="165" r="13"/><circle cx="535" cy="165" r="13"/>
+    <circle cx="700" cy="165" r="18"/><circle cx="855" cy="85" r="13"/><circle cx="855" cy="165" r="13"/><circle cx="855" cy="245" r="13"/>
+    <circle cx="1010" cy="165" r="18"/><circle cx="1170" cy="165" r="13"/>
+    <text x="70" y="128">Bug</text>
+    <text x="215" y="128">Causa</text><text class="s" x="215" y="211">bug-investigator</text>
+    <text x="375" y="128">Test rosso</text><text class="s" x="375" y="211">test-writer</text>
+    <text x="535" y="128">Correzione</text><text class="s" x="477" y="211">bug-fixer</text>
+    <text x="700" y="122">Controllo</text><text class="s" x="690" y="211">test-runner</text>
+    <text x="855" y="52">Revisori</text>
+    <text class="s" x="855" y="120">opus</text><text class="s" x="855" y="200">sonnet</text><text class="s" x="855" y="280">haiku</text>
+    <text x="1025" y="122">Verifica</text><text class="s" x="1097" y="211">review-aggregator</text>
+    <text x="1170" y="128">Fatto</text>
+    <text class="s" x="772" y="336">Difetto confermato: si torna alla correzione</text>
+  </svg>
+  <ol class="stops">
+    <li><b>Bug</b><span>Lo descrivi a parole tue</span></li>
+    <li><b>Causa</b><span>bug-investigator la dimostra con prove</span></li>
+    <li><b>Test rosso</b><span>test-writer lo fa fallire per quella causa</span></li>
+    <li><b>Correzione</b><span>bug-fixer fa la modifica minima</span></li>
+    <li class="p"><b>Controllo e revisori</b><span>test-runner, poi opus, sonnet e haiku in parallelo</span></li>
+    <li><b>Verifica</b><span>review-aggregator controlla ogni segnalazione. Un difetto confermato torna alla correzione</span></li>
+    <li><b>Fatto</b></li>
+  </ol>
+</header>
+
+<section class="rule" id="video">
+  <h2>Il template in 85 secondi</h2>
+  <div class="t"><p>La logica del repository, il percorso di un bug e il controllo di fine turno. Il video è senza audio. Per i dettagli c'è l'<a href="https://agentengineering.it/blog/chi-corregge-il-bug-claude-spec-template/">articolo completo</a>.</p></div>
+  <video class="vid" controls muted playsinline preload="none" width="1920" height="1080" poster="../video-it.jpg" aria-label="Video di presentazione di claude-spec-template, senza audio">
+    <source src="https://agentengineering.it/videos/claude-spec-template-it.mp4" type="video/mp4">
+    <a href="https://agentengineering.it/videos/claude-spec-template-it.mp4">Guarda il video</a>
+  </video>
+</section>
+
+<section class="rule">
+  <h2>Tu descrivi il lavoro, il flusso parte da lì</h2>
+  <div class="three">
+    <div style="--c:var(--red)"><h3>«Il login dà 500 dopo il refresh»</h3><p>Parte <code>bugfix</code>: diagnosi, test che fallisce, correzione, verifica, revisione.</p></div>
+    <div style="--c:var(--green)"><h3>«Aggiungi l'export in CSV»</h3><p>Parte Spec Kit: specifica, piano, task. Poi il codice, con i test scritti prima.</p></div>
+    <div style="--c:var(--blue)"><h3>Qualsiasi modifica al codice</h3><p>Parte il gate: <code>scripts/check</code>, poi una revisione di quel codice preciso.</p></div>
+  </div>
+</section>
+
+<section class="red">
+  <h2>Il gate è un hook, non una raccomandazione</h2>
+  <div class="t"><p>Le istruzioni in <code>CLAUDE.md</code> guidano il modello. L'hook di fine turno invece lo esegue Claude Code, qualunque cosa il modello abbia deciso.</p></div>
+  <div class="big">
+    <p><strong>1</strong>Esegue <code>scripts/check</code>. Se fallisce, Claude riceve l'errore e continua.</p>
+    <p><strong>2</strong>Cerca la revisione registrata per l'impronta di quel codice. Una modifica successiva la annulla.</p>
+    <p><strong>3</strong>Dopo cinque blocchi si arrende e ti avvisa che il controllo non è passato.</p>
+  </div>
+</section>
+
+<section>
+  <h2>Sei agenti, ognuno con un limite</h2>
+  <div class="t"><p>Chi scrive la correzione non può toccare i test. Chi scrive i test non può toccare il codice.</p></div>
+  <table>
+    <thead><tr><th>Agente</th><th>Compito</th><th>Può modificare</th><th>Modello</th></tr></thead>
+    <tbody>
+      <tr><td><b>bug-investigator</b></td><td>Trova la causa e scarta le ipotesi con prove</td><td>Solo il rapporto sul bug</td><td>opus</td></tr>
+      <tr><td><b>test-writer</b></td><td>Scrive il test che fallisce prima della correzione</td><td>Solo i test</td><td>sonnet</td></tr>
+      <tr><td><b>bug-fixer</b></td><td>Applica la correzione minima alla causa</td><td>Tutto tranne test e gate</td><td>sonnet</td></tr>
+      <tr><td><b>test-runner</b></td><td>Esegue i test e riassume i fallimenti</td><td>Niente</td><td>haiku</td></tr>
+      <tr><td><b>code-reviewer</b></td><td>Rivede il diff senza vedere gli altri revisori</td><td>Niente</td><td>vari</td></tr>
+      <tr><td><b>review-aggregator</b></td><td>Controlla ogni segnalazione nel codice</td><td>Niente</td><td>opus</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="rule">
+  <h2>Più revisori dove il rischio è più alto</h2>
+  <div class="t"><p>Stesso prompt, modelli diversi. L'idea viene dall'articolo di GitHub <a href="https://blog.github.com/ai-and-ml/github-copilot/more-agents-fewer-blind-spots-inside-github-copilot-code-review/">More agents, fewer blind spots</a>: ogni modello ha i suoi punti ciechi, e ripetere lo stesso revisore rende poco dopo la terza volta.</p></div>
+  <div class="bars">
+    <div class="bar"><b>lite</b><div><i style="--c:#0a5cff">opus</i><i style="--c:#c9150f">sonnet</i></div><p>Fino a 60 righe, senza file sensibili</p></div>
+    <div class="bar"><b>balanced</b><div><i style="--c:#0a5cff">opus</i><i style="--c:#c9150f">sonnet</i><i style="--c:#ffb400;--k:#111">haiku</i></div><p>Oltre 60 righe, oppure login, pagamenti, migrazioni e altri file sensibili</p></div>
+    <div class="bar"><b>max</b><div><i style="--c:#0a5cff">opus</i><i style="--c:#0a5cff">opus</i><i style="--c:#c9150f">sonnet</i><i style="--c:#c9150f">sonnet</i><i style="--c:#00753a">fable</i></div><p>Oltre 800 righe, oppure oltre 200 con file sensibili</p></div>
+  </div>
+  <div class="t"><p>Poi un aggregatore verifica le segnalazioni nel codice, invece di contare i voti. Dopo una correzione si rivede solo ciò che è cambiato.</p></div>
+</section>
+
+<section class="rule">
+  <h2>Le funzioni nuove partono da una specifica</h2>
+  <div class="t"><p><a href="https://github.com/github/spec-kit">Spec Kit</a> 1.5.1 è già incluso, con l'estensione per i bug. Qui i test non sono facoltativi: lo stabilisce la costituzione del progetto.</p></div>
+  <ol class="flow">
+    <li>specify<span>che cosa serve</span></li><li>clarify<span>i dubbi</span></li><li>plan<span>come farlo</span></li><li>tasks<span>i passi</span></li><li>analyze<span>la coerenza</span></li><li>implement<span>test e codice</span></li><li>converge<span>ciò che manca</span></li>
+  </ol>
+</section>
+
+<section class="rule">
+  <div class="two">
+    <div>
+      <h2>Si parte con tre comandi</h2>
+<pre id="cmd">gh repo create mio-progetto \
+  --template gzileni/claude-spec-template \
+  --private --clone
+cd mio-progetto
+claude "/project-setup API ordini, FastAPI"</pre>
+      <button class="b" id="copy" type="button">Copia i comandi</button>
+      <p>Servono git, Python 3.9 o successivo, la CLI di GitHub e Claude Code. Il controllo riconosce Make, Node, Python, .NET, Go e Rust.</p>
+    </div>
+    <div>
+      <h2>Che cosa non promette</h2>
+      <ul class="lim">
+        <li>Il flusso lo sceglie il modello: può sbagliare. Solo il gate non dipende da lui.</li>
+        <li>È già provato su progetti veri, ma non ci sono numeri pubblicati su bug trovati o tempo risparmiato. I 23 test automatici coprono il gate, non il comportamento degli agenti.</li>
+        <li>I revisori sono tutti modelli Claude. GitHub ne combina di fornitori diversi.</li>
+        <li>L'hook sa che una revisione è stata registrata, non quanto fosse accurata.</li>
+        <li>Ogni modifica usa da due a cinque revisori, quindi più token.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <h2>Provalo e dimmi dove sbaglia</h2>
+  <div class="go">
+    <a class="b on" href="https://github.com/gzileni/claude-spec-template/issues">Apri una issue</a>
+    <a class="b" href="https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fgzileni.github.io%2Fclaude-spec-template%2Fit%2F">Condividi su LinkedIn</a>
+    <a class="b" href="https://x.com/intent/post?url=https%3A%2F%2Fgzileni.github.io%2Fclaude-spec-template%2Fit%2F&amp;text=Un%20template%20per%20Claude%20Code%20in%20cui%20chi%20corregge%20il%20bug%20non%20si%20d%C3%A0%20ragione%20da%20solo">Condividi su X</a>
+    <button class="b" id="link" type="button">Copia il link</button>
+  </div>
+  <p>Di <a href="https://github.com/gzileni">Giuseppe Zileni</a>. Licenza MIT. Spec Kit è di GitHub, licenza MIT. Progetto indipendente, non affiliato ad Anthropic o GitHub.</p>
+</footer>
+<script>
+function copy(id, text) {
+  const b = document.getElementById(id), label = b.textContent;
+  b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(text()); b.textContent = "Copiato"; }
+    catch { b.textContent = "Copia non riuscita"; }
+    setTimeout(() => { b.textContent = label; }, 1800);
+  });
+}
+copy("copy", () => document.getElementById("cmd").textContent);
+copy("link", () => "https://gzileni.github.io/claude-spec-template/it/");
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # Materiale per i social
 
-- **Pagina**: https://gzileni.github.io/claude-spec-template/
+- **Pagina**: https://gzileni.github.io/claude-spec-template/it/
 - **Immagine**, 1280 × 640: [`site/social-card.png`](../site/social-card.png). È già l'anteprima della pagina. Per averla anche sul link del repository: *Settings → General → Social preview*.
 
 ## LinkedIn
@@ -19,7 +19,7 @@
 >
 > L'idea dei revisori viene da un articolo di GitHub sulla code review di Copilot. L'ho già provato su progetti veri, ma non ho numeri pubblicati: i riscontri servono proprio a questo.
 >
-> https://gzileni.github.io/claude-spec-template/
+> https://gzileni.github.io/claude-spec-template/it/
 >
 > #ClaudeCode #SpecKit #CodeReview #OpenSource
 
@@ -29,7 +29,7 @@
 >
 > Un template per Claude Code: agenti separati per causa, test, correzione e revisione, e un hook che esegue i test a fine turno.
 >
-> https://gzileni.github.io/claude-spec-template/
+> https://gzileni.github.io/claude-spec-template/it/
 
 ## Da non scrivere
 
