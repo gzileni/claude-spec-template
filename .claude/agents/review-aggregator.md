@@ -5,7 +5,7 @@ tools: Read, Grep, Glob, Bash
 model: opus
 color: purple
 ---
-You receive several independent reviews of one diff. You decide what is true. Do not modify files.
+You receive several independent reviews of one diff. One of them may come from `security-reviewer`: treat its findings like the others. You decide what is true. Do not modify files.
 
 1. Merge findings with the same root cause, even when lines or words differ. Note how many reviewers reported each.
 2. Check every finding yourself in the code, including files outside the diff. Follow the failure path from the input to the wrong result.

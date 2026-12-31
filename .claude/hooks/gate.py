@@ -4,15 +4,18 @@
 Hook entry points (JSON on stdin, wired in .claude/settings.json):
   session-start   remember what was already changed before the session
   stop            keep Claude working until checks pass and the diff is reviewed
-  guard           limit which files each subagent may edit
+  guard           limit which files each subagent may edit, and refuse to write a secret
 
 Commands Claude runs:
   plan                                   print what to review, and how hard
-  record-review FP --reviewers N --open N   store the outcome of a review
+  record-review FP --reviewers N --open N [--security]   store the outcome of a review
+  scan [--all]                           look for secrets in the added lines, or in every tracked file
   defer "reason"                         let the turn end without the gate; shown to the user
   status                                 print the state of the current diff
 """
 import argparse
+import collections
+import fnmatch
 import json
 import os
 import re
@@ -31,9 +34,36 @@ MAX_LINES = 800  # above here: max
 MAX_LINES_SENSITIVE = 200  # above here, when a sensitive file changed: max
 SENSITIVE = re.compile(
     r"auth|login|session|token|crypt|secret|password|permission|payment|billing"
-    r"|migrat|\.sql$|dockerfile|\.github/workflows|terraform|\.tf$|\.bicep$",
+    r"|migrat|\.sql$|dockerfile|\.github/workflows|terraform|\.tf$|\.bicep$"
+    r"|jwt|webhook|upload|(^|[/_.-])cors|\.claude/(settings|hooks)",
     re.I,
-)
+)  # a change to one of these also needs the security-reviewer
+# What a secret looks like. The first match on a line wins; the value is never printed.
+SECRET_PATTERNS = [(kind, re.compile(rx)) for kind, rx in (
+    ("AWS access key", r"(?<![A-Z0-9])AKIA[0-9A-Z]{16}"),
+    ("private key", r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----"),
+    ("GitHub token", r"gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22}"),
+    ("Slack token", r"xox[abprs]-[A-Za-z0-9-]{10}"),
+    ("Slack webhook", r"hooks\.slack\.com/services/T[A-Z0-9]{8,}/B[A-Z0-9]{8,}/[A-Za-z0-9]{24}"),
+    ("Stripe live key", r"[sr]k_live_[A-Za-z0-9]{24}"),
+    ("Anthropic API key", r"sk-ant-[A-Za-z0-9_-]{20}"),
+    ("Google API key", r"AIza[A-Za-z0-9_-]{35}"),
+    ("Azure storage key", r"AccountKey=[A-Za-z0-9+/=]{40}"),
+    ("OpenAI API key", r"sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20}"),
+    # A quoted literal of 16+ characters, with a letter and a digit, assigned to a name that ENDS with one of
+    # these words (so `db_password` and `authToken`, not `tokenizer` or `secretName`). Unquoted values are not seen.
+    ("hard-coded credential",
+     r"(?i)(?:passw(?:or)?d|secret(?:[_-]?key)?|token|api[_-]?key|access[_-]?key)(?![A-Za-z0-9_])"
+     r"[\"'`\]]{0,2}(?:\s*:\s*[A-Za-z_][\w.\[\]]*)?\s*(?::=|=>|=|:)\s*"
+     # Not a whole-value reference ($NAME, process.env.NAME), an ARN or URN, or a URL without user:password@.
+     r"[\"'`](?!\$[A-Za-z_][A-Za-z0-9_]*[\"'`]|arn:aws[a-z-]*:|urn:[a-z0-9][a-z0-9-]*:"
+     r"|[A-Za-z][A-Za-z0-9+.-]*://(?![^\"'`\s/]*@)|(?:process\.env|os\.environ)\.[A-Za-z_]\w*[\"'`])"
+     r"(?=[^\"'`\s]*\d)(?=[^\"'`\s]*[A-Za-z])[^\s\"'`<>{}]{16,}[\"'`]"),
+)]
+ALLOW_SECRET = "gate:allow-secret"  # on a line: it is not a secret, do not report it
+# Files the secret scan never reads, as glob patterns: for files that cannot carry the marker (JSON, key fixtures).
+SCAN_EXCLUDE = []
+SCAN_MAX_BYTES = 2_000_000  # `scan --all` skips larger files
 TEST_PATH = re.compile(
     r"(^|/)(tests?|__tests__|e2e|[^/]+\.(Unit|Integration)?Tests?)/"
     r"|(^|/)(test_[^/]+|conftest)\.py$|_test\.(py|go)$"
@@ -48,7 +78,7 @@ PATHSPEC = ["--", "."] + [":(exclude,glob)**/" + p if "/" not in p else ":(exclu
 
 
 def git(root, *args, env=None, check=True):
-    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, env=env)
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, errors="replace", env=env)
     if check and r.returncode:
         raise RuntimeError("git %s: %s" % (args[0], r.stderr.strip()))
     return r.stdout.strip() if r.returncode == 0 else ""
@@ -65,6 +95,14 @@ def find_root(cwd=None):
             if common(top) == common(project):
                 return Path(top).resolve()
     return project
+
+
+def has_tree(root, tree):
+    return subprocess.run(["git", "-C", str(root), "cat-file", "-e", tree + "^{tree}"], capture_output=True).returncode == 0
+
+
+def git_ignores(root, rel):
+    return subprocess.run(["git", "-C", str(root), "check-ignore", "-q", "--", rel], capture_output=True).returncode == 0
 
 
 # --- State ------------------------------------------------------------------
@@ -153,13 +191,124 @@ def pick_tier(files, lines):
     return "balanced" if sensitive or lines > LITE_LINES else "lite"
 
 
+# --- Secrets ----------------------------------------------------------------
+def secrets_in(lines):
+    """Yield (number, kind) for each line that holds a secret. `lines` is (number, text) pairs."""
+    for number, text in lines:
+        if ALLOW_SECRET in text:
+            continue
+        for kind, pattern in SECRET_PATTERNS:
+            if pattern.search(text):
+                yield number, kind
+                break
+
+
+def scan_excluded(rel):
+    return any(fnmatch.fnmatch(rel, pattern) for pattern in SCAN_EXCLUDE)
+
+
+def unquote(name):
+    """Undo git's quoting of a file name that holds a quote, a backslash or a control character."""
+    if len(name) < 2 or not (name.startswith('"') and name.endswith('"')):
+        return name
+    simple = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v", '"': '"', "\\": "\\"}
+    return re.sub(r'\\([abfnrtv"\\]|[0-7]{3})',
+                  lambda m: simple.get(m.group(1)) or chr(int(m.group(1), 8)), name[1:-1])
+
+
+def git_bytes(root, *args):
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+def added_lines(root, old, new):
+    """Yield (path, number, text) for every line the diff adds. Markdown and specs included.
+
+    Like `scan --all`, it does not read binary files or files above SCAN_MAX_BYTES.
+    """
+    sizes = {}
+    for row in (git_bytes(root, "ls-tree", "-r", "-l", "-z", new) or b"").decode("utf-8", "replace").split("\0"):
+        meta, _, name = row.partition("\t")
+        if name and meta.split()[-1].isdigit():
+            sizes[name] = int(meta.split()[-1])
+    too_big = lambda name: sizes.get(name, 0) > SCAN_MAX_BYTES
+
+    # Files that git does not diff as text (binary, or marked -diff): compare the lines ourselves.
+    stat = (git_bytes(root, "diff-tree", "-r", "--no-renames", "--numstat", "-z", old, new) or b"")
+    for row in stat.decode("utf-8", "replace").split("\0"):
+        if not row.startswith("-\t-\t"):
+            continue
+        name = row[4:]
+        if name not in sizes or too_big(name) or scan_excluded(name):
+            continue
+        data = git_bytes(root, "cat-file", "blob", "%s:%s" % (new, name))
+        if data is None or b"\0" in data[:8000]:
+            continue
+        before = collections.Counter((git_bytes(root, "cat-file", "blob", "%s:%s" % (old, name)) or b"")
+                                     .decode("utf-8", "replace").split("\n"))
+        for number, text in enumerate(data.decode("utf-8", "replace").split("\n"), 1):
+            if before[text] > 0:
+                before[text] -= 1
+            else:
+                yield name, number, text
+
+    # Bytes, and split on "\n" only: text mode and splitlines() would cut a line at \r, \f or U+2028.
+    r = subprocess.run(["git", "-C", str(root), "-c", "core.quotepath=false", "diff-tree", "-r", "-p", "-U0",
+                        "--no-renames", "--no-color", "--no-ext-diff", old, new], capture_output=True)
+    if r.returncode:
+        raise RuntimeError("git diff-tree: %s" % r.stderr.decode("utf-8", "replace").strip())
+    path, number, in_hunk = None, 0, False
+    for line in r.stdout.decode("utf-8", "replace").split("\n"):
+        if line.startswith("diff --git "):
+            path, in_hunk = None, False
+        elif not in_hunk and line.startswith("+++ "):
+            name = unquote(line[4:].rstrip("\t"))
+            path = name[2:] if name.startswith("b/") else None
+            if path and (scan_excluded(path) or too_big(path)):
+                path = None
+        elif line.startswith("@@ "):
+            m = re.match(r"@@ -\S+ \+(\d+)", line)
+            number, in_hunk = (int(m.group(1)) if m else 0), True
+        elif in_hunk and path and line.startswith("+"):
+            yield path, number, line[1:]
+            number += 1
+
+
+def scan_diff(root, old, new):
+    """Secrets in the added lines, as (path, number, kind)."""
+    found, by_path = [], {}
+    for path, number, text in added_lines(root, old, new):
+        by_path.setdefault(path, []).append((number, text))
+    for path, lines in by_path.items():
+        found += [(path, number, kind) for number, kind in secrets_in(lines)]
+    return found
+
+
+def scan_all(root):
+    """Secrets anywhere in the tracked files."""
+    found = []
+    for rel in git(root, "-c", "core.quotepath=false", "ls-files", "-z").split("\0"):
+        path = root / rel
+        try:
+            if not rel or scan_excluded(rel) or not path.is_file() or path.stat().st_size > SCAN_MAX_BYTES:
+                continue
+            data = path.read_bytes()
+        except OSError:
+            continue
+        if b"\0" in data[:8000]:
+            continue  # binary
+        lines = enumerate(data.decode("utf-8", "replace").split("\n"), 1)
+        found += [(rel, number, kind) for number, kind in secrets_in(lines)]
+    return found
+
+
 # --- Commands ---------------------------------------------------------------
 def cmd_plan(root):
     base, fp, tree = current(root)
     if not fp:
         print(json.dumps({"fingerprint": None, "note": "No code changes to review."}))
         return 0
-    old, follow_up = base, None
+    old, follow_up, carried = base, None, False
     files, lines = measure(root, base, tree)
     # Content already reviewed needs no second look: review only what changed since.
     reviewed = [(k, v) for k, v in load(receipts_path(root)).items() if k != fp and "review" in v and v.get("base") == base]
@@ -169,19 +318,22 @@ def cmd_plan(root):
             delta_files, delta_lines = measure(root, last["tree"], tree)
             if delta_files and delta_lines < lines:
                 old, follow_up, files, lines = last["tree"], key, delta_files, delta_lines
+                carried = bool(last.get("security") and last["review"].get("open"))
         except RuntimeError:
             pass  # the old tree was garbage-collected: review everything
     tier = pick_tier(files, lines)
-    update_receipt(root, fp, base=base, tree=tree, tier=tier)
+    # The fix of an open finding in sensitive code is security work, wherever the fix is.
+    security = carried or any(SENSITIVE.search(f) for f in files)
+    update_receipt(root, fp, base=base, tree=tree, tier=tier, security=security)
     print(json.dumps({
-        "fingerprint": fp, "tier": tier, "reviewers": REVIEWERS[tier], "lines": lines, "files": files,
+        "fingerprint": fp, "tier": tier, "reviewers": REVIEWERS[tier], "security": security, "lines": lines, "files": files,
         "follow_up_of": follow_up,
         "diff_command": "git diff %s %s -- . ':(exclude)*.md' ':(exclude)specs' ':(exclude).specify'" % (old[:12], tree[:12]),
     }, indent=1))
     return 0
 
 
-def cmd_record(root, fp, reviewers, open_findings):
+def cmd_record(root, fp, reviewers, open_findings, security=False):
     entry = load(receipts_path(root)).get(fp, {})
     if "tier" not in entry:
         print("Unknown fingerprint: run `plan` first and review that diff.", file=sys.stderr)
@@ -190,7 +342,11 @@ def cmd_record(root, fp, reviewers, open_findings):
     if reviewers < need:
         print("Tier %s needs %d reviewers, got %d." % (entry["tier"], need, reviewers), file=sys.stderr)
         return 1
-    update_receipt(root, fp, review={"reviewers": reviewers, "open": open_findings})
+    if entry.get("security") and not security:
+        print("This change touches sensitive files: run the security-reviewer on the same diff, "
+              "then record with --security.", file=sys.stderr)
+        return 1
+    update_receipt(root, fp, review={"reviewers": reviewers, "open": open_findings, "security": security})
     now = current(root)[1]
     if open_findings:
         print("Recorded. %d confirmed finding(s) open: fix them, then run `plan` again." % open_findings)
@@ -202,11 +358,23 @@ def cmd_record(root, fp, reviewers, open_findings):
 
 
 def cmd_defer(root, reason):
-    fp = current(root)[1]
+    _, fp, tree = current(root)
+    update_receipt(root, "tree:" + tree, deferred=reason)  # what Stop looks up when it has a secret to report
     if fp:
         update_receipt(root, fp, deferred=reason)
     print("Deferred for the current code only. Tell the user the gate has not passed, and why.")
     return 0
+
+
+def cmd_scan(root, everything):
+    if everything:
+        found = scan_all(root)
+    else:
+        base, _, tree = current(root)
+        found = scan_diff(root, base, tree)
+    for path, number, kind in found:
+        print("%s:%d: %s" % (path, number, kind))
+    return 1 if found else 0
 
 
 def cmd_status(root):
@@ -241,7 +409,8 @@ def hook_session_start(root, data):
     if not path.exists():  # resume and compact keep the original baseline
         head = git(root, "rev-parse", "--verify", "-q", "HEAD", check=False) or EMPTY_TREE
         save(path, {"head": head, "blocks": 0})
-        save(path, {"head": head, "blocks": 0, "baseline": current(root, sid)[1]})
+        _, baseline, tree = current(root, sid)
+        save(path, {"head": head, "blocks": 0, "baseline": baseline, "tree": tree})
     save(root / ".claude/state/latest-session.json", load(path))
     for old in path.parent.glob("*.json"):
         if time.time() - old.stat().st_mtime > 30 * 86400:
@@ -256,40 +425,53 @@ def hook_stop(root, data):
     sid = data.get("session_id")
     spath = session_path(root, sid)
     session = load(spath)
-    fp = current(root, sid)[1]
-    if not fp or fp == session.get("baseline"):
+    base, fp, tree = current(root, sid)
+    # Secrets: every line added in this session, Markdown and specs included. Checks and review: code only.
+    started = session.get("tree")
+    secrets = scan_diff(root, started if started and has_tree(root, started) else base, tree)
+    code_changed = bool(fp) and fp != session.get("baseline")
+    if not secrets and not code_changed:
         return 0
-    entry = load(receipts_path(root)).get(fp, {})
+    # A secret is tied to the whole tree, so that a deferral or a give-up on the code cannot hide one added later.
+    key = fp if fp and not secrets else "tree:" + tree
+    entry = load(receipts_path(root)).get(key, {})
     if entry.get("deferred"):
         return emit(systemMessage="Quality gate deferred, not passed: " + entry["deferred"])
-    if session.get("gave_up") == fp:
+    if session.get("gave_up") == key:
         return emit(systemMessage="Quality gate still NOT passed for the current changes.")
 
-    problem = None
-    if not entry.get("check"):
+    problem, skipped = None, entry.get("skipped") or []
+    if secrets:
+        problem = ("Possible secret in the change: %s. Remove it and read the value from the environment or the secret "
+                   "store. If it was a real credential, tell the user that it must be rotated. If it is not a secret, add "
+                   "`%s` on that line and tell the user." % (
+                       ", ".join("%s:%d (%s)" % s for s in secrets[:10]), ALLOW_SECRET))
+    elif not entry.get("check"):
         code, out = run_check(root)
         if code == 0:
-            update_receipt(root, fp, check=True)
+            skipped = [line for line in out.splitlines() if line.startswith("SKIPPED:")][:10]
+            update_receipt(root, fp, check=True, skipped=skipped)
         elif code == 3:
             problem = ("scripts/check found nothing to run, so no test has verified this change. Add the project's "
                        "lint and test commands to COMMANDS in scripts/check, with real tests for this change.\n" + out[-600:])
         else:
             problem = ("scripts/check failed (exit %d). Find the root cause: if it is not obvious from the output, "
                        "use the bugfix skill. Do not weaken, skip or delete tests to get a pass.\n\n%s" % (code, out[-3500:]))
+    not_run = "\nNot run by scripts/check, say so in your report:\n" + "\n".join(skipped) if skipped else ""
     if not problem:
         review = entry.get("review")
         if not review:
-            problem = "Checks pass. This code has not been reviewed yet: run the quality-gate skill."
+            problem = "Checks pass. This code has not been reviewed yet: run the quality-gate skill." + not_run
         elif review["open"]:
             problem = "%d confirmed review finding(s) are still open. Fix them, then run the quality-gate skill." % review["open"]
     if not problem:
         session.update(blocks=0)
         save(spath, session)
-        return 0
+        return emit(systemMessage="Quality gate passed." + not_run) if skipped else 0
 
     blocks = session.get("blocks", 0) + 1
     if blocks > MAX_BLOCKS:
-        session.update(blocks=0, gave_up=fp)
+        session.update(blocks=0, gave_up=key)
         save(spath, session)
         return emit(systemMessage="Quality gate NOT passed after %d attempts. %s" % (MAX_BLOCKS, problem[:600]))
     session["blocks"] = blocks
@@ -315,19 +497,48 @@ def guard_reason(agent, rel):
 
 def hook_guard(root, data):
     agent, tool_input = data.get("agent_type"), data.get("tool_input") or {}
+    deny = lambda reason: emit(hookSpecificOutput={"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                                   "permissionDecisionReason": reason})
     target = tool_input.get("file_path") or tool_input.get("notebook_path")
-    if not agent or not target:
+    path = rel = None
+    if target:
+        path = Path(os.path.realpath(os.path.join(data.get("cwd") or str(root), target)))
+        try:
+            rel = path.relative_to(root).as_posix()
+        except ValueError:
+            return 0  # outside the repository: normal permissions decide
+    # Secrets, for everyone, the main session included. A file that git ignores (.env) is where they belong.
+    if not rel or not (scan_excluded(rel) or git_ignores(root, rel)):
+        edits = [tool_input] + [e for e in tool_input.get("edits") or [] if isinstance(e, dict)]
+        new = [e.get(k) for e in edits for k in ("content", "new_string", "new_source")]
+        old = [e.get("old_string") for e in edits]
+        if isinstance(tool_input.get("content"), str) and path:
+            try:
+                if path.is_file() and path.stat().st_size <= SCAN_MAX_BYTES:
+                    old.append(path.read_bytes().decode("utf-8", "replace"))
+            except OSError:
+                pass
+        # A line that was already there is not being added: it is the Stop hook's and CI's business, not this write's.
+        seen = collections.Counter(line.strip() for text in old if isinstance(text, str) for line in text.split("\n"))
+        kinds = []
+        for text in new:
+            if not isinstance(text, str):
+                continue
+            fresh = []
+            for number, line in enumerate(text.split("\n"), 1):
+                if seen[line.strip()] > 0:
+                    seen[line.strip()] -= 1
+                else:
+                    fresh.append((number, line))
+            kinds += ["%s on line %d" % (kind, number) for number, kind in secrets_in(fresh)]
+        if kinds:
+            return deny("The text to write looks like it holds a secret (%s of the new text). Read the value from the "
+                        "environment or the secret store instead. If it is not a secret, add `%s` on that line and tell "
+                        "the user." % ("; ".join(kinds[:5]), ALLOW_SECRET))
+    if not agent or not rel:
         return 0
-    path = Path(os.path.realpath(os.path.join(data.get("cwd") or str(root), target)))
-    try:
-        rel = path.relative_to(root).as_posix()
-    except ValueError:
-        return 0  # outside the repository: normal permissions decide
     reason = guard_reason(agent, rel)
-    if reason:
-        return emit(hookSpecificOutput={"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                        "permissionDecisionReason": reason})
-    return 0
+    return deny(reason) if reason else 0
 
 
 HOOKS = {"session-start": hook_session_start, "stop": hook_stop, "guard": hook_guard}
@@ -350,6 +561,9 @@ def main(argv):
     r.add_argument("fingerprint")
     r.add_argument("--reviewers", type=int, required=True)
     r.add_argument("--open", type=int, required=True, help="confirmed critical or moderate findings not fixed")
+    r.add_argument("--security", action="store_true", help="the security-reviewer completed its review of this diff")
+    s = sub.add_parser("scan")
+    s.add_argument("--all", action="store_true", help="every tracked file, not only the added lines")
     d = sub.add_parser("defer")
     d.add_argument("reason")
     a = p.parse_args(argv)
@@ -360,7 +574,9 @@ def main(argv):
         return cmd_status(root)
     if a.cmd == "defer":
         return cmd_defer(root, a.reason)
-    return cmd_record(root, a.fingerprint, a.reviewers, a.open)
+    if a.cmd == "scan":
+        return cmd_scan(root, a.all)
+    return cmd_record(root, a.fingerprint, a.reviewers, a.open, a.security)
 
 
 if __name__ == "__main__":

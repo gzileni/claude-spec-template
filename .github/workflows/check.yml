@@ -11,12 +11,16 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: Secret scan
+        run: python3 .claude/hooks/gate.py scan --all
       - name: Quality gate tests
         run: python3 -m unittest discover -s tests/template
       # Add here the setup of your stack (setup-node, setup-uv, setup-dotnet...).
       - name: Project checks
         run: |
-          code=0; scripts/check || code=$?
+          set -o pipefail  # without it the status would be tee's, and a failed check would pass
+          code=0; scripts/check | tee "$RUNNER_TEMP/check.log" || code=$?
+          grep '^SKIPPED:' "$RUNNER_TEMP/check.log" | sed 's/^/::warning::/' || true
           if [ "$code" = 3 ]; then
             echo "::warning::scripts/check has nothing to run: no project check was verified."
             exit 0

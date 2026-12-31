@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>claude-spec-template: debugging, tests and review with subagents</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Repository template for Claude Code and Spec Kit. Six subagents split diagnosis, tests, fixes and review; a hook runs the tests at the end of each turn.">
+<meta name="description" content="Repository template for Claude Code and Spec Kit. Seven subagents split diagnosis, tests, fixes and review; a hook runs the tests at the end of each turn.">
 <link rel="canonical" href="https://gzileni.github.io/claude-spec-template/">
 <link rel="alternate" hreflang="it" href="https://gzileni.github.io/claude-spec-template/it/">
 <link rel="alternate" hreflang="en" href="https://gzileni.github.io/claude-spec-template/">
@@ -12,7 +12,7 @@
 <meta property="og:type" content="website">
 <meta property="og:locale" content="en_GB">
 <meta property="og:title" content="Whoever fixes the bug doesn't get to grade the fix">
-<meta property="og:description" content="Open source template for Claude Code and Spec Kit: six subagents for diagnosis, tests, fixes and review, and a hook that runs the tests at the end of each turn.">
+<meta property="og:description" content="Open source template for Claude Code and Spec Kit: seven subagents for diagnosis, tests, fixes and review, and a hook that runs the tests at the end of each turn.">
 <meta property="og:url" content="https://gzileni.github.io/claude-spec-template/">
 <meta property="og:image" content="https://gzileni.github.io/claude-spec-template/social-card-en.png">
 <meta property="og:image:width" content="1280">
@@ -27,7 +27,7 @@
   <p class="lang"><a href="it/" lang="it" hreflang="it" title="Italiano"><img src="flag-it.svg" alt="Italiano" width="30" height="20"></a></p>
   <h1>Whoever fixes the bug doesn't get to grade the fix</h1>
   <div class="t">
-    <p class="lead">A repository template for Claude Code and Spec Kit. Six subagents split diagnosis, tests, fixes and review. At the end of each turn a hook runs the tests: if they fail, Claude goes back to work.</p>
+    <p class="lead">A repository template for Claude Code and Spec Kit. Seven subagents split diagnosis, tests, fixes and review. At the end of each turn a hook runs the tests: if they fail, Claude goes back to work.</p>
     <div class="go">
       <a class="b on" href="https://github.com/gzileni/claude-spec-template/generate">Use the template</a>
       <a class="b" href="#video">Watch the video</a>
@@ -66,7 +66,7 @@
 </header>
 
 <section class="rule" id="video">
-  <h2>The template in 85 seconds</h2>
+  <h2>The template in 95 seconds</h2>
   <div class="t"><p>The logic of the repository, the path of a bug and the check at the end of a turn. The video has no audio. For the details, read the <a href="https://agentengineering.it/en/blog/chi-corregge-il-bug-claude-spec-template/">full article</a>.</p></div>
   <video class="vid" controls muted playsinline preload="none" width="1920" height="1080" poster="video-en.jpg" aria-label="Introduction video of claude-spec-template, no audio">
     <source src="https://agentengineering.it/videos/claude-spec-template-en.mp4" type="video/mp4">
@@ -87,14 +87,14 @@
   <h2>The gate is a hook, not a recommendation</h2>
   <div class="t"><p>The instructions in <code>CLAUDE.md</code> guide the model. The end-of-turn hook is run by Claude Code, whatever the model has decided.</p></div>
   <div class="big">
-    <p><strong>1</strong>It runs <code>scripts/check</code>. If it fails, Claude receives the error and carries on.</p>
-    <p><strong>2</strong>It looks for the review recorded for the fingerprint of that code. A later change cancels it.</p>
+    <p><strong>1</strong>It looks for secrets in the added lines, then runs <code>scripts/check</code>. If something fails, Claude receives the error and carries on.</p>
+    <p><strong>2</strong>It looks for the review recorded for the fingerprint of that code. A later change cancels it. Sensitive files also need the security review.</p>
     <p><strong>3</strong>After five blocks it gives up and warns you that the check has not passed.</p>
   </div>
 </section>
 
 <section>
-  <h2>Six agents, each with a limit</h2>
+  <h2>Seven agents, each with a limit</h2>
   <div class="t"><p>The agent that writes the fix cannot touch the tests. The agent that writes the tests cannot touch the code.</p></div>
   <table>
     <thead><tr><th>Agent</th><th>Task</th><th>May edit</th><th>Model</th></tr></thead>
@@ -104,6 +104,7 @@
       <tr><td><b>bug-fixer</b></td><td>Applies the smallest fix to the cause</td><td>Everything except tests and gate</td><td>sonnet</td></tr>
       <tr><td><b>test-runner</b></td><td>Runs the tests and summarises the failures</td><td>Nothing</td><td>haiku</td></tr>
       <tr><td><b>code-reviewer</b></td><td>Reviews the diff without seeing the other reviewers</td><td>Nothing</td><td>various</td></tr>
+      <tr><td><b>security-reviewer</b></td><td>Reviews sensitive changes as an attacker would</td><td>Nothing</td><td>opus</td></tr>
       <tr><td><b>review-aggregator</b></td><td>Checks every finding in the code</td><td>Nothing</td><td>opus</td></tr>
     </tbody>
   </table>
@@ -118,6 +119,16 @@
     <div class="bar"><b>max</b><div><i style="--c:#0a5cff">opus</i><i style="--c:#0a5cff">opus</i><i style="--c:#c9150f">sonnet</i><i style="--c:#c9150f">sonnet</i><i style="--c:#00753a">fable</i></div><p>Over 800 lines, or over 200 with sensitive files</p></div>
   </div>
   <div class="t"><p>Then an aggregator verifies the findings in the code, instead of counting votes. After a fix, only what changed is reviewed again.</p></div>
+</section>
+
+<section class="rule">
+  <h2>Security goes through the same check</h2>
+  <div class="t"><p>The rules are written in <code>.claude/rules/security.md</code> and in the constitution. The part that matters is not left to the model.</p></div>
+  <div class="three">
+    <div style="--c:var(--red)"><h3>Secrets</h3><p>Keys, tokens and passwords in the added lines stop the write, the end of the turn and CI. The message never shows the value.</p></div>
+    <div style="--c:var(--blue)"><h3>Sensitive files</h3><p>Logins, permissions, payments, infrastructure: <code>security-reviewer</code> joins the reviewers. Without it the review is not recorded.</p></div>
+    <div style="--c:var(--green)"><h3>Dependencies</h3><p><code>scripts/check</code> runs the audit of the stack. If the tool is missing it says so, and does not count it as a pass.</p></div>
+  </div>
 </section>
 
 <section class="rule">
@@ -144,7 +155,7 @@ claude "/project-setup Orders API, FastAPI"</pre>
       <h2>What it does not promise</h2>
       <ul class="lim">
         <li>The model chooses the flow, and it can be wrong. Only the gate does not depend on it.</li>
-        <li>It has already been tried on real projects, but there are no published numbers on bugs found or time saved. The 23 automatic tests cover the gate, not the behaviour of the agents.</li>
+        <li>It has already been tried on real projects, but there are no published numbers on bugs found or time saved. The 129 automatic tests cover the gate, not the behaviour of the agents.</li>
         <li>The reviewers are all Claude models. GitHub combines models from different vendors.</li>
         <li>The hook knows that a review was recorded, not how accurate it was.</li>
         <li>Every change uses two to five reviewers, so more tokens.</li>
