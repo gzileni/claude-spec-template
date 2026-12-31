@@ -16,13 +16,13 @@ Template di repository per [Claude Code](https://code.claude.com/docs) e [Spec K
 
 <a href="https://agentengineering.it/videos/claude-spec-template-it.mp4"><img src="site/video-play-it.jpg" alt="Guarda il video: il percorso di un bug, dalla causa al test rosso, correzione, controllo, tre revisori in parallelo, verifica, fatto" width="820"></a>
 
-[Guarda il video](https://agentengineering.it/videos/claude-spec-template-it.mp4) (85 secondi, senza audio)
+[Guarda il video](https://agentengineering.it/videos/claude-spec-template-it.mp4) (95 secondi, senza audio)
 
 </div>
 
 ## Indice
 
-[Il problema](#il-problema) · [La logica](#la-logica) · [Per iniziare](#per-iniziare) · [Che cosa parte da solo](#che-cosa-parte-da-solo) · [I subagent](#i-subagent) · [Il flusso di un bug](#il-flusso-di-un-bug) · [Il gate](#il-gate) · [La revisione](#la-revisione) · [Le specifiche](#le-specifiche) · [Personalizzare](#personalizzare) · [Problemi comuni](#problemi-comuni) · [Limiti](#limiti) · [Struttura](#struttura)
+[Il problema](#il-problema) · [La logica](#la-logica) · [Per iniziare](#per-iniziare) · [Che cosa parte da solo](#che-cosa-parte-da-solo) · [I subagent](#i-subagent) · [Il flusso di un bug](#il-flusso-di-un-bug) · [Il gate](#il-gate) · [La revisione](#la-revisione) · [La sicurezza](#la-sicurezza) · [Le specifiche](#le-specifiche) · [Personalizzare](#personalizzare) · [Problemi comuni](#problemi-comuni) · [Limiti](#limiti) · [Struttura](#struttura)
 
 ## Il problema
 
@@ -71,7 +71,8 @@ Alla prima apertura accetta la richiesta di fiducia per la cartella, dopo aver l
 |---|---|
 | «Il login dà 500 dopo il refresh» | `bugfix`: diagnosi, test che fallisce, correzione, verifica, revisione |
 | «Aggiungi l'export in CSV» | Spec Kit: specifica, piano, task, poi codice con i test scritti prima |
-| Qualsiasi modifica al codice | Il gate: `scripts/check`, poi una revisione di quel codice |
+| Qualsiasi modifica al codice | Il gate: ricerca dei segreti, `scripts/check`, poi una revisione di quel codice |
+| Una modifica a login, permessi, pagamenti, infrastruttura | Lo stesso gate, più una revisione di sicurezza |
 | Una domanda | Una risposta, senza flussi |
 
 L'automatismo ha due livelli, con garanzie diverse:
@@ -88,9 +89,10 @@ L'automatismo ha due livelli, con garanzie diverse:
 | [`bug-fixer`](.claude/agents/bug-fixer.md) | Applica la correzione minima | Tutto tranne test e gate | sonnet |
 | [`test-runner`](.claude/agents/test-runner.md) | Esegue i test e riassume i fallimenti | Niente | haiku |
 | [`code-reviewer`](.claude/agents/code-reviewer.md) | Rivede il diff senza vedere gli altri | Niente | vari |
+| [`security-reviewer`](.claude/agents/security-reviewer.md) | Rivede le modifiche sensibili come farebbe un attaccante | Niente | opus |
 | [`review-aggregator`](.claude/agents/review-aggregator.md) | Controlla ogni segnalazione nel codice | Niente | opus |
 
-Un hook su Edit e Write applica i limiti dei primi tre. Gli altri non hanno strumenti di modifica.
+Un hook su Edit e Write applica i limiti dei primi tre, e rifiuta a chiunque una scrittura che contiene un segreto. Gli altri non hanno strumenti di modifica.
 
 ## Il flusso di un bug
 
@@ -118,8 +120,10 @@ Per gli errori evidenti, come un refuso o un import mancante, c'è una scorciato
 flowchart TD
   S([Fine turno]) --> C{Codice cambiato<br/>in questa sessione?}
   C -- no --> OK([Chiude])
-  C -- sì --> K{scripts/check passa?}
-  K -- no --> W[Claude riceve l'errore e continua]
+  C -- sì --> X{Un segreto nelle<br/>righe aggiunte?}
+  X -- sì --> W[Claude riceve l'errore e continua]
+  X -- no --> K{scripts/check passa?}
+  K -- no --> W
   K -- sì --> R{Revisione registrata<br/>per questo codice?}
   R -- no --> Q[Claude esegue quality-gate]
   R -- "sì, ma con difetti aperti" --> W
@@ -127,7 +131,7 @@ flowchart TD
   W & Q --> S
 ```
 
-- **Non scatta** per file Markdown e specifiche, per modifiche che c'erano già all'apertura, o mentre dei subagent stanno lavorando.
+- **Non scatta** per file Markdown e specifiche, per modifiche che c'erano già all'apertura, o mentre dei subagent stanno lavorando. Fa eccezione la ricerca dei segreti: legge ogni riga aggiunta nella sessione, Markdown compreso.
 - **L'impronta** dipende dal contenuto dei file. Un commit non la cambia, una modifica sì.
 - **Nessun test da eseguire** non vale come successo.
 - **Dopo 5 blocchi** si arrende e ti avvisa che il controllo non è passato.
@@ -152,13 +156,37 @@ Sono sensibili i percorsi che riguardano, per esempio, login, segreti, pagamenti
 
 **In che cosa è diverso dall'articolo.** GitHub combina modelli di fornitori diversi, qui sono tutti Claude e probabilmente hanno più punti ciechi in comune. L'articolo tratta solo la revisione: il flusso di debug, test e correzione è una scelta di questo template. Le soglie sono valori di partenza, non misurati.
 
+## La sicurezza
+
+La sicurezza ha gli stessi due livelli di tutto il resto: istruzioni che guidano il modello, e controlli che non dipendono da lui.
+
+| Livello | Che cosa | Dove |
+|---|---|---|
+| Regole | Input non fidato, controlli di accesso, segreti, dipendenze, permessi | [`.claude/rules/security.md`](.claude/rules/security.md), principio VI della costituzione |
+| Specifica | Un piano che tratta input esterno, dati personali, credenziali, denaro o permessi elenca i casi di abuso. Ognuno diventa un test | Constitution Check in `plan.md` |
+| Revisione | `security-reviewer` si aggiunge ai revisori quando cambia un file sensibile. Senza di lui il gate non registra la revisione | `SENSITIVE` in `gate.py` |
+| Segreti | Nelle righe aggiunte si cercano chiavi, token e password scritte nel codice: a ogni Edit e Write, a fine turno e in CI | `SECRET_PATTERNS` in `gate.py` |
+| Dipendenze | `scripts/check` esegue l'audit dello stack: `npm audit`, `pip-audit`, `govulncheck`, `cargo audit`, `dotnet list package --vulnerable`. Con uv, `pip-audit` deve essere una dipendenza di sviluppo bloccata (`uv add --dev pip-audit`); gira in un ambiente separato con tutti i membri del workspace, gli extra e i gruppi. Per ciò che non viene riconosciuto (Yarn, Poetry, uv con extra incompatibili) aggiungi il comando ad `AUDIT_COMMANDS`: non sostituisce nulla. `AUDIT_DETECT=0` spegne gli audit rilevati e le loro righe `SKIPPED` | `AUDIT`, `AUDIT_DETECT` e `AUDIT_COMMANDS` in `scripts/check` |
+
+```bash
+python3 .claude/hooks/gate.py scan         # segreti nelle modifiche attuali
+python3 .claude/hooks/gate.py scan --all   # segreti in tutti i file tracciati
+```
+
+- **A fine turno** vengono segnalate solo le righe aggiunte dall'inizio della sessione, non quelle che c'erano già: il resto lo leggono `gate.py scan` e la CI. Le righe arrivate con un pull o un cambio di ramo contano come aggiunte.
+- **La ricerca usa solo la libreria standard**, come il resto del gate. Conosce i formati comuni, non tutti: non sostituisce uno scanner dedicato sul server.
+- **Un falso positivo** si marca sulla sua riga con `gate:allow-secret`. I file che non possono contenere un commento, come i JSON, vanno in `SCAN_EXCLUDE`. Il messaggio non mostra mai il valore.
+- **Una password scritta nel codice** viene riconosciuta quando un valore tra virgolette di almeno 16 caratteri è assegnato a un nome che finisce per `password`, `secret`, `token`, `api_key` o `access_key`. I valori senza virgolette, come in `.env` o in YAML, non vengono visti; nemmeno i nomi con un suffisso (`API_KEY_PROD`) e alcune dichiarazioni con il tipo (Go `var x string =`, Rust `: &str`). Un valore che è solo un riferimento non è un segreto: `$NOME`, `process.env.NOME`, un `arn:` o `urn:`, un URL senza `utente:password@`. Quindi un token nel percorso di un URL non viene visto, tranne i webhook di Slack.
+- **I file che git ignora**, come `.env`, si possono scrivere: è lì che i segreti devono stare.
+- **Uno strumento di audit non installato** viene dichiarato come `SKIPPED`, non come successo. `AUDIT=0` spegne l'audit.
+
 ## Le specifiche
 
 [Spec Kit](https://github.com/github/spec-kit) 1.5.1 è incluso, con l'estensione `bug`:
 
 `/speckit-specify` → `/speckit-clarify` → `/speckit-plan` → `/speckit-tasks` → `/speckit-analyze` → `/speckit-implement` → `/speckit-converge`
 
-La [costituzione](.specify/memory/constitution.md) parte con cinque principi: test obbligatori, causa prima della correzione, verifica indipendente, semplicità, resoconti onesti. Nei modelli originali i test sono facoltativi, qui no. Per cambiarla: `/speckit-constitution`.
+La [costituzione](.specify/memory/constitution.md) parte con sei principi: test obbligatori, causa prima della correzione, verifica indipendente, semplicità, resoconti onesti, sicuro per impostazione predefinita. Nei modelli originali i test sono facoltativi, qui no. Per cambiarla: `/speckit-constitution`.
 
 Per aggiornare Spec Kit, in un ramo a parte:
 
@@ -173,7 +201,8 @@ Poi controlla il diff, soprattutto la costituzione.
 | Che cosa | Dove |
 |---|---|
 | Comandi di lint e test | `COMMANDS` in `scripts/check`. Se è vuoto riconosce Make, npm/pnpm/yarn, Python, .NET, Go e Rust |
-| Soglie, file sensibili, percorsi dei test | in cima a `.claude/hooks/gate.py` |
+| Soglie, file sensibili, formati dei segreti, percorsi dei test | in cima a `.claude/hooks/gate.py` |
+| Regole di sicurezza | `.claude/rules/security.md` |
 | Convenzioni, eccezioni accettate, errori già visti | `.claude/review-context.md` |
 | Regole per una sola area | `.claude/rules/<area>.md` con `paths:` |
 | Modello di un agente | `model:` in `.claude/agents/<nome>.md`. Per i revisori, la tabella in `quality-gate` |
@@ -193,11 +222,15 @@ Il repository include anche CI (`check.yml`), assegnazione automatica di issue e
 
 **Consuma troppi token.** Alza `LITE_LINES`, o usa `CLAUDE_GATE=off` quando fai prove.
 
+**Il gate vede un segreto che non lo è.** Aggiungi `gate:allow-secret` su quella riga, in un commento.
+
+**L'audit delle dipendenze fallisce per un pacchetto che non hai toccato.** È uscito un nuovo avviso. Aggiorna il pacchetto, oppure imposta `AUDIT=0` mentre decidi. Vale anche quando lavori senza rete: l'audit ha bisogno della rete, e un audit che non può partire fallisce.
+
 **Un revisore insiste su una scelta voluta.** Scrivila tra le eccezioni in `.claude/review-context.md`.
 
 ## Limiti
 
-- È già provato su progetti veri, ma non ci sono numeri pubblicati su bug trovati o tempo risparmiato. I 23 test coprono il gate e la coerenza dei file, non il comportamento degli agenti.
+- È già provato su progetti veri, ma non ci sono numeri pubblicati su bug trovati o tempo risparmiato. I 129 test coprono il gate e la coerenza dei file, non il comportamento degli agenti.
 - L'hook verifica che una revisione sia stata registrata per quel codice, con abbastanza revisori. Non sa se è stata fatta bene.
 - I limiti di modifica non valgono per i comandi di shell: riducono gli errori, non sono una sandbox. Vedi [SECURITY.md](SECURITY.md).
 - Per una garanzia vera, rendi obbligatorio il controllo `check` nella protezione del ramo.
@@ -207,10 +240,11 @@ Il repository include anche CI (`check.yml`), assegnazione automatica di issue e
 ```
 CLAUDE.md                    regole e smistamento del lavoro
 .claude/
-  agents/                    i sei subagent
+  agents/                    i sette subagent
   skills/                    bugfix, quality-gate, project-setup, speckit-*
   hooks/gate.py              il gate
   rules/testing.md           regole caricate solo con i file di test
+  rules/security.md          regole di sicurezza, sempre caricate
   review-context.md          convenzioni, eccezioni, errori già visti
   settings.json              hook e permessi
 .specify/                    Spec Kit: costituzione, modelli, script, bugs/

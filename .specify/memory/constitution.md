@@ -22,13 +22,18 @@ Choose the simplest design that satisfies the specification. A new dependency, s
 
 A result that was not observed MUST NOT be reported as obtained. Skipped steps, partial checks and open doubts are stated plainly.
 
+### VI. Secure by default
+
+Input from outside the process is untrusted until validated. Access is denied unless a check allows it. Secrets MUST NOT appear in code, tests, logs or commits. A plan for a feature that handles untrusted input, personal data, credentials, money or permissions MUST state in its Constitution Check the data handled, the trust boundaries and the abuse cases; each abuse case becomes a test task. A new dependency MUST be justified, as in principle IV, and audited.
+
 ## Quality Gates
 
 - `scripts/check` is the single definition of "passing", the same for people, agents and CI.
 - Each user story passes the gate before the next one starts.
+- The gate refuses a change that adds a secret, and a change to sensitive files without a security review.
 
 ## Governance
 
 This constitution prevails over other practices in the repository. An amendment needs a reason, a version change (MAJOR for a removed or redefined principle, MINOR for an addition, PATCH for a clarification) and a person's approval. Plans and reviews verify compliance.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-28 | **Last Amended**: 2026-12-28
+**Version**: 1.1.0 | **Ratified**: 2026-12-28 | **Last Amended**: 2026-12-31

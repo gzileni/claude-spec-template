@@ -13,6 +13,7 @@ You coordinate; the subagents do the work. Run the steps without asking between 
 
 1. **Diagnose.** Give `bug-investigator` the slug, the report verbatim, and what is known about the environment. Do not add your own theory as if it were a fact.
    - For an intermittent bug, or one with several plausible causes in different areas, start two or three investigators in parallel, each with its own slug suffix and its own hypothesis to **disprove**, then compare the evidence.
+   - A vulnerability: tell the investigator to describe who can exploit it and what they obtain. Keep the steps of the attack in the report, not in commit messages or public issues.
    - Not a bug: tell the user why, and stop.
    - Not reproduced or low confidence: add logging or ask the user for the missing fact. Do not fix a guess.
 
