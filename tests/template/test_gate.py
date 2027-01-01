@@ -295,7 +295,7 @@ class GateTest(unittest.TestCase):
                     ".specify/extensions/bug/commands/speckit.bug.fix.md", ".specify/scripts/bash/common.sh",
                     ".specify/workflows/speckit/workflow.yml", ".specify/extensions.yml", ".specify/presets/.registry",
                     ".specify/presets/p/templates/plan-template.md", ".specify/.gitignore", ".specify/.gitattributes",
-                    ".specify/init-options.json",
+                    ".specify/init-options.json", ".specify/integrations/packages/x/commands/plan.md",
                     # A report folder does not hide a file that instructs the agents.
                     ".specify/bugs/CLAUDE.md", ".specify/bugs/x/CLAUDE.md"):
             with self.subTest(rel=rel):

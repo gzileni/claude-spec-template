@@ -6,7 +6,7 @@
 - `CLAUDE.md`: sezione **Scope** (ciò che l'agente non deve mai fare, e l'obbligo di dirlo se è successo), le specifiche consegnate non si modificano, un documento da rivedere si mostra e non si nomina soltanto, si dice ciò che non è stato provato
 - Skill `release`: prepara una versione e si ferma prima di commit, tag e push
 - `speckit-specify`, `speckit-plan` e `speckit-tasks` mostrano il documento da rivedere come pagina o nella risposta
-- Il Markdown che istruisce gli agenti (`CLAUDE.md`, `.claude/agents`, `.claude/skills`, `.claude/rules`, `.claude/review-context.md`, e in `.specify/` costituzione, modelli, preset, estensioni, script e workflow; lo stato che Spec Kit scrive è ignorato da git) è rivisto come il codice (`INCLUDE` in `gate.py`) ed è sensibile, come `scripts/check`
+- Il Markdown che istruisce gli agenti (`CLAUDE.md`, `.claude/agents`, `.claude/skills`, `.claude/rules`, `.claude/review-context.md`, e in `.specify/` costituzione, modelli, preset, estensioni, integrazioni, script e workflow; lo stato che Spec Kit scrive è ignorato da git) è rivisto come il codice (`INCLUDE` in `gate.py`) ed è sensibile, come `scripts/check`
 - `plan` scrive il diff in un file (`diff_file`) per i revisori senza shell, e `diff_command` confronta due alberi con i soli file da rivedere: vale per ogni nome di file e per qualunque numero di file
 - I nomi di file con accenti o spazi sono riconosciuti; un controllo che non termina viene fermato con tutto ciò che ha avviato; l'output di `scripts/check` è marcato come dato; `bug-fixer` non può modificare CI e Makefile
 - Negati `git … --output` e `git … --no-index`, che le regole di sola lettura avrebbero approvato

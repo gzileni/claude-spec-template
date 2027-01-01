@@ -132,7 +132,7 @@ flowchart TD
 ```
 
 - **It does not trigger** for ordinary Markdown files and specifications, for changes that were already there when the session started, or while subagents are working. The secret scan is the exception: it reads every line added in the session, Markdown included.
-- **Markdown that instructs the agents** is reviewed like code, and does trigger it: `CLAUDE.md`, the agents, skills, rules and review context in `.claude/`, and the constitution, templates, presets, extensions, scripts and workflows in `.specify/`.
+- **Markdown that instructs the agents** is reviewed like code, and does trigger it: `CLAUDE.md`, the agents, skills, rules and review context in `.claude/`, and the constitution, templates, presets, extensions, integrations, scripts and workflows in `.specify/`.
 - **The fingerprint** depends on the content of the files. A commit does not change it, an edit does.
 - **No tests to run** does not count as success.
 - **After 5 blocks** it gives up and warns you that the check has not passed.
@@ -195,7 +195,7 @@ To update Spec Kit, on a separate branch:
 uvx --from git+https://github.com/github/spec-kit.git@<version> specify init --here --force --integration claude --script sh
 ```
 
-Then check the diff, especially the constitution.
+Then check the diff, especially the constitution. The update also rewrites `.specify/.gitignore`: put back the rules for the state of the Specify CLI, or the gate will ask to review it.
 
 ## Customising
 
