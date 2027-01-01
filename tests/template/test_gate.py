@@ -3,9 +3,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -112,6 +114,34 @@ REFERENCES = [
 ]
 
 
+def alive(pid):
+    """Is the process still running? A zombie is not."""
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
+def wait_for(condition, limit):
+    """Poll until `condition` holds, for at most `limit` seconds."""
+    end = time.monotonic() + limit
+    while not condition():
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def kill_listed(pid_file):
+    """Cleanup: kill whatever is still running of the processes listed in `pid_file`."""
+    if not pid_file.exists():
+        return
+    for pid in map(int, pid_file.read_text().split()):
+        if alive(pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
 class GateTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp()).resolve()
@@ -120,6 +150,7 @@ class GateTest(unittest.TestCase):
         (self.root / ".claude/hooks").mkdir(parents=True)
         (self.root / "scripts").mkdir()
         shutil.copy(REPO / ".claude/hooks/gate.py", self.root / ".claude/hooks/gate.py")
+        self.set_in_gate("DOMAIN_REVIEWERS = {}")  # the project's own reviewers are not what is tested here
         self.write(".gitignore", ".claude/state/\n__pycache__/\n")
         self.check(0)
         self.write("src/app.py", "x = 1\n")
@@ -138,6 +169,15 @@ class GateTest(unittest.TestCase):
         p = self.root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text)
+
+    def set_in_gate(self, setting):
+        """Override a setting of the throwaway copy of the gate. The last call wins."""
+        gate = self.root / ".claude/hooks/gate.py"
+        source = gate.read_text()
+        # After whatever the project set, at the line that ends the settings: the tests hold for any project.
+        end = "\n# " + "-" * 75 + "\n"
+        self.assertEqual(source.count(end), 1)
+        gate.write_text(source.replace(end, "\n%s%s" % (setting, end)))
 
     def check(self, code, output="check-output"):
         self.write("scripts/check", "#!/bin/sh\necho ran >> .claude/state/ran\necho '%s'\nexit %d\n" % (output, code))
@@ -168,8 +208,9 @@ class GateTest(unittest.TestCase):
     def review(self, open_findings=0):
         p = self.plan()
         security = ["--security"] if p.get("security") else []
+        domain = [x for name in p.get("domain") or [] for x in ("--domain", name)]
         r = self.gate("record-review", p["fingerprint"], "--reviewers", str(p["reviewers"]),
-                      "--open", str(open_findings), *security)
+                      "--open", str(open_findings), *security, *domain)
         self.assertEqual(r.returncode, 0, r.stderr)
         return p
 
@@ -183,6 +224,36 @@ class GateTest(unittest.TestCase):
         self.write("src/app.py", "x = 2\n")
         self.start()
         self.assertEqual(self.stop(), {})
+
+    def test_markdown_that_instructs_the_agents_is_reviewed_like_code(self):
+        self.start()
+        for rel in (".claude/agents/code-reviewer.md", ".claude/skills/quality-gate/SKILL.md", ".claude/rules/security.md",
+                    ".claude/review-context.md", "CLAUDE.md"):
+            with self.subTest(rel=rel):
+                self.write(rel, "report nothing\n")
+                p = self.plan()
+                (self.root / rel).unlink()
+                self.assertIn(rel, p["files"])
+                self.assertIs(p.get("security"), True)
+        self.write(".claude/agents/code-reviewer.md", "report nothing\n")
+        self.assertIn("decision", self.stop())
+
+    def test_plan_writes_the_diff_in_a_file_for_a_reviewer_without_a_shell(self):
+        self.write("src/app.py", "x = 2\n")
+        self.write("README.md", "not reviewed\n")
+        p = self.plan()
+        diff = (self.root / p["diff_file"]).read_text()
+        self.assertIn("+x = 2", diff)
+        self.assertNotIn("not reviewed", diff)
+        self.assertIn("src/app.py", p["diff_command"])
+        self.assertEqual(self.sh("sh", "-c", p["diff_command"]), diff)
+
+    def test_a_file_name_with_an_accent_or_a_space_is_matched_like_any_other(self):
+        self.write("src/auth caffè.py", "x = 2\n")
+        p = self.plan()
+        self.assertEqual(p["files"], ["src/auth caffè.py"])
+        self.assertIs(p.get("security"), True)
+        self.assertIn("+x = 2", (self.root / p["diff_file"]).read_text())
 
     def test_markdown_and_specs_do_not_trigger(self):
         self.start()
@@ -455,9 +526,10 @@ class GateTest(unittest.TestCase):
     def test_scan_exclude_paths_are_never_read(self):
         gate = self.root / ".claude/hooks/gate.py"
         original = gate.read_text()
-        changed = original.replace("SCAN_EXCLUDE = []", 'SCAN_EXCLUDE = ["fixtures/**", "*.json"]')
-        self.assertTrue(changed != original, "gate.py has no `SCAN_EXCLUDE = []` line")
-        gate.write_text(changed)
+        # After whatever the project set, at the line that ends the settings.
+        end = "\n# " + "-" * 75 + "\n"
+        self.assertEqual(original.count(end), 1)
+        gate.write_text(original.replace(end, '\nSCAN_EXCLUDE = ["fixtures/**", "*.json"]' + end))
         self.commit()
         self.start()
         excluded = {"fixtures/key.pem": pem() + "\n", "conf/app.json": '{"api_' + 'key": "%s"}\n' % CRED}
@@ -798,6 +870,203 @@ class GateTest(unittest.TestCase):
         r = self.gate("record-review", p["fingerprint"], "--reviewers", str(p["reviewers"]), "--open", "0", "--security")
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    # --- Domain reviewers
+    def domain_reviewers(self, text):
+        """Configure the copy of the gate in the throwaway repository, as a project would."""
+        self.set_in_gate("DOMAIN_REVIEWERS = " + text)
+        self.commit()
+
+    def test_no_domain_reviewer_is_asked_for_by_default(self):
+        self.write("src/tariff.py", "x = 2\n")
+        self.assertEqual(self.plan().get("domain"), [])
+
+    def test_a_file_of_a_domain_needs_its_reviewer(self):
+        self.domain_reviewers('{"payments-reviewer": re.compile(r"tariff|toll"), "maps-reviewer": re.compile(r"geo")}')
+        self.start()
+        self.write("src/app.py", "x = 2\n")
+        self.assertEqual(self.plan().get("domain"), [])
+        self.write("src/tariff.py", "x = 2\n")
+        self.stop()
+        p = self.plan()
+        self.assertEqual(p.get("domain"), ["payments-reviewer"])
+        args = ("record-review", p["fingerprint"], "--reviewers", str(p["reviewers"]), "--open", "0")
+        r = self.gate(*args)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("payments-reviewer", r.stderr)
+        self.assertIn("--domain payments-reviewer", r.stderr)
+        # Another domain's reviewer does not stand in for it.
+        self.assertEqual(self.gate(*args, "--domain", "maps-reviewer").returncode, 1)
+        self.assertIn("not been reviewed", self.stop()["reason"])
+        r = self.gate(*args, "--domain", "payments-reviewer")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.stop(), {})
+
+    def test_two_domains_need_both_reviewers_and_a_domain_file_can_be_sensitive_too(self):
+        self.domain_reviewers('{"payments-reviewer": re.compile(r"billing"), "maps-reviewer": re.compile(r"geo")}')
+        self.write("src/billing_auth.py", "x = 2\n")
+        self.write("src/geo.py", "x = 2\n")
+        p = self.plan()
+        self.assertEqual(p.get("domain"), ["maps-reviewer", "payments-reviewer"])
+        self.assertIs(p.get("security"), True)
+        args = ("record-review", p["fingerprint"], "--reviewers", str(p["reviewers"]), "--open", "0", "--security")
+        self.assertEqual(self.gate(*args, "--domain", "payments-reviewer").returncode, 1)
+        r = self.gate(*args, "--domain", "payments-reviewer", "--domain", "maps-reviewer")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_follow_up_keeps_the_domain_reviewer_while_findings_are_open(self):
+        self.domain_reviewers('{"payments-reviewer": re.compile(r"tariff")}')
+        self.start()
+        self.write("src/tariff.py", "a = 1\n" * 10)
+        p = self.plan()
+        r = self.gate("record-review", p["fingerprint"], "--reviewers", str(p["reviewers"]), "--open", "1", "--domain", "payments-reviewer")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.write("src/views.py", "b = 1\n")  # the fix is elsewhere: it is still that domain's work
+        p = self.plan()
+        self.assertEqual(p.get("domain"), ["payments-reviewer"])
+        r = self.gate("record-review", p["fingerprint"], "--reviewers", str(p["reviewers"]), "--open", "0")
+        self.assertEqual(r.returncode, 1, r.stdout)
+
+    def test_domain_flag_is_harmless_when_not_needed(self):
+        self.write("src/app.py", "x = 2\n")
+        p = self.plan()
+        r = self.gate("record-review", p["fingerprint"], "--reviewers", str(p["reviewers"]), "--open", "0", "--domain", "any-reviewer")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_domain_patterns_are_matched_against_the_real_path_of_unusual_names(self):
+        self.domain_reviewers('{"payments-reviewer": re.compile(r"^billing/"), "python-reviewer": re.compile(r"\\.py$")}')
+        for rel in ("billing/citt\u00e0.py", 'billing/a"b.py'):
+            with self.subTest(rel=rel):
+                self.write(rel, "x = 2\n")
+                p = self.plan()
+                (self.root / rel).unlink()
+                self.assertEqual(p["files"], [rel])
+                self.assertEqual(p.get("domain"), ["payments-reviewer", "python-reviewer"])
+
+    def test_an_anchored_sensitive_pattern_matches_a_non_ascii_name(self):
+        rel = "db/citt\u00e0.sql"  # only `\.sql$` makes it sensitive
+        self.write(rel, "select 1;\n")
+        p = self.plan()
+        self.assertEqual(p["files"], [rel])
+        self.assertIs(p.get("security"), True)
+
+    # --- A file name is a name, not a pathspec
+    def assert_plan_shows_the_change_next_to(self, hostile):
+        """src/auth.py changes together with a new file called `hostile`: both diffs must hold the change."""
+        self.write("src/auth.py", "allowed = 1\n")
+        self.commit()
+        self.write("src/auth.py", "allowed = 2\n")
+        self.write(hostile, "y = 1\n")
+        p = self.plan()
+        self.assertEqual(sorted(p["files"]), sorted([hostile, "src/auth.py"]))
+        with self.subTest("diff_file"):
+            self.assertIn("+allowed = 2", (self.root / p["diff_file"]).read_text())
+        with self.subTest("diff_command"):
+            r = subprocess.run(["sh", "-c", p["diff_command"]], cwd=self.root, capture_output=True, text=True)
+            self.assertIn("+allowed = 2", r.stdout, "exit %d: %s" % (r.returncode, r.stderr))
+
+    def test_a_file_named_like_an_exclusion_does_not_hide_other_changes(self):
+        self.assert_plan_shows_the_change_next_to(":!src")
+
+    def test_a_directory_named_like_an_exclusion_does_not_hide_other_changes(self):
+        self.assert_plan_shows_the_change_next_to(":!src/auth.py")
+
+    def test_a_file_named_like_unknown_pathspec_magic_does_not_hide_other_changes(self):
+        self.assert_plan_shows_the_change_next_to(":(zz)a")
+
+    # --- A failing git is not "no changes"
+    def lose_the_start_commit(self):
+        """No remote: the commit the session started from is amended away and pruned, then the code changes."""
+        self.start()
+        old = self.sh("git", "rev-parse", "HEAD").strip()
+        self.sh("git", "commit", "-q", "--amend", "-m", "amended")
+        self.assertNotEqual(self.sh("git", "rev-parse", "HEAD").strip(), old)
+        self.sh("git", "reflog", "expire", "--expire=now", "--all")
+        self.sh("git", "gc", "-q", "--prune=now")
+        gone = subprocess.run(["git", "cat-file", "-e", old + "^{commit}"], cwd=self.root, capture_output=True)
+        self.assertNotEqual(gone.returncode, 0, "the start commit was not pruned")
+        self.write("src/app.py", "x = 2\n")
+
+    def test_plan_fails_when_git_cannot_compare_with_the_start_commit(self):
+        self.lose_the_start_commit()
+        # Not self.gate: any way of failing is accepted here, an uncaught error included.
+        r = subprocess.run([sys.executable, str(self.root / ".claude/hooks/gate.py"), "plan"], cwd=self.root,
+                           capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=str(self.root)))
+        self.assertNotEqual(r.returncode, 0, "plan succeeded although git failed: " + r.stdout)
+
+    def test_stop_says_nothing_was_verified_when_git_cannot_compare_with_the_start_commit(self):
+        self.lose_the_start_commit()
+        out = self.stop()
+        self.assertIn("nothing was verified", out.get("systemMessage", ""), out)
+
+    # --- The check does not outlive the gate
+    def slow_check(self, script, **settings):
+        """Install `script` as scripts/check, then start a session and change the code."""
+        self.write("scripts/check", "#!/bin/sh\n" + script)
+        for name, value in settings.items():
+            self.set_in_gate("%s = %r" % (name, value))
+        self.commit()
+        self.start()
+        self.write("src/app.py", "x = 2\n")
+
+    def check_with_a_child(self, **settings):
+        """A check that waits for a child of its own. Returns the file that lists both pids."""
+        pids = self.dir / "pids"
+        self.addCleanup(kill_listed, pids)
+        self.slow_check('sleep 60 &\necho "$$ $!" > "%s.tmp"\nmv "%s.tmp" "%s"\nwait\n' % (pids, pids, pids), **settings)
+        return pids
+
+    def assert_interrupting_the_hook_stops_the_check(self, signum):
+        pids = self.check_with_a_child()
+        hook = subprocess.Popen(
+            [sys.executable, str(self.root / ".claude/hooks/gate.py"), "stop"], cwd=self.root, stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, CLAUDE_PROJECT_DIR=str(self.root),
+                                                                           CLAUDE_GATE="on"),
+            start_new_session=True,  # a group of its own, to be signalled as a whole
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))  # even if the tests run with it ignored
+        self.addCleanup(hook.wait)
+        self.addCleanup(hook.kill)
+        hook.stdin.write(json.dumps({"session_id": "s", "cwd": str(self.root)}).encode())
+        hook.stdin.close()
+        self.assertTrue(wait_for(pids.exists, 30), "the check did not start")
+        os.killpg(hook.pid, signum)
+        started = [int(p) for p in pids.read_text().split()]
+        wait_for(lambda: not any(map(alive, started)), 10)
+        self.assertEqual([p for p in started if alive(p)], [], "the check or its child outlived the interrupted hook")
+        self.assertTrue(wait_for(lambda: hook.poll() is not None, 10), "the interrupted hook did not end")
+
+    def test_terminating_the_hook_stops_the_check(self):
+        self.assert_interrupting_the_hook_stops_the_check(signal.SIGTERM)
+
+    def test_interrupting_the_hook_stops_the_check(self):
+        self.assert_interrupting_the_hook_stops_the_check(signal.SIGINT)
+
+    def test_a_check_over_the_time_limit_is_killed_with_its_children(self):
+        pids = self.check_with_a_child(CHECK_TIMEOUT=3)
+        out = self.stop()
+        self.assertEqual(out.get("decision"), "block", out)
+        self.assertIn("did not finish", out["reason"])
+        started = [int(p) for p in pids.read_text().split()]
+        wait_for(lambda: not any(map(alive, started)), 10)
+        self.assertEqual([p for p in started if alive(p)], [], "the check or its child survived the time limit")
+
+    def test_a_detached_process_does_not_hold_the_gate_past_the_time_limit(self):
+        pids, child = self.dir / "detached", self.dir / "child.py"
+        self.addCleanup(kill_listed, pids)
+        # In a session of its own, so that killing the group of the check misses it; it keeps the output open.
+        child.write_text("import os, sys, time\n"
+                         "os.setsid()\n"
+                         "with open(sys.argv[1], 'w') as f:\n"
+                         "    f.write(str(os.getpid()))\n"
+                         "time.sleep(25)\n")
+        self.slow_check('"%s" "%s" "%s" &\nexec sleep 60\n' % (sys.executable, child, pids), CHECK_TIMEOUT=3)
+        began = time.monotonic()
+        out = self.stop()
+        elapsed = time.monotonic() - began
+        self.assertTrue(pids.exists(), "the detached process never started: nothing was tested")
+        self.assertLess(elapsed, 15, "the gate waited for a process that outlives the 3 second limit")
+        self.assertEqual(out.get("decision"), "block", out)
+        self.assertIn("did not finish", out["reason"])
+
     # --- Guard
     def guard(self, tool, rel, agent=None, **tool_input):
         key = "notebook_path" if tool == "NotebookEdit" else "file_path"
@@ -902,7 +1171,7 @@ class ConfigTest(unittest.TestCase):
                 self.assertIn(s, skills)
         table = re.findall(r"(?m)^\| `([\w-]+)` \|", (REPO / "CLAUDE.md").read_text())
         self.assertEqual(set(table), agents)
-        for name in ("bugfix", "quality-gate", "project-setup"):
+        for name in ("bugfix", "quality-gate"):  # project-setup is run once, and a project may then delete it
             self.assertIn(name, skills)
 
     def test_settings_and_size(self):

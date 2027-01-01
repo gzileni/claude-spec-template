@@ -24,8 +24,8 @@ You coordinate; the subagents do the work. Run the steps without asking between 
 
 4. **Verify.** Have `test-runner` run the new test and then `scripts/check`. Write `.specify/bugs/<slug>/test.md` with the commands, the result before and after the fix, and a verdict: `verified`, `partial` or `not-run`. Claim `verified` only if the reproduction was run and now passes.
 
-5. **Review.** Use the `quality-gate` skill with the path of the assessment.
+5. **Learn.** If the mistake could be repeated here, add one line to `.claude/review-context.md`. Do it before the review: that file is reviewed like code. If the investigator listed similar places at risk, tell the user: fix them only if they share the same cause and the fix is as small.
 
-6. **Learn.** If the mistake could be repeated here, add one line to `.claude/review-context.md`. If the investigator listed similar places at risk, tell the user: fix them only if they share the same cause and the fix is as small.
+6. **Review.** Use the `quality-gate` skill with the path of the assessment.
 
 Report: the cause in one sentence, the fix, the test that now protects it, what was verified, what remains open.
