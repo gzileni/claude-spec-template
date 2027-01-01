@@ -12,7 +12,8 @@
 - Negati `git … --output` e `git … --no-index`, che le regole di sola lettura avrebbero approvato
 - Il gate non tace più quando git fallisce, mostra ai revisori ogni file anche se il nome somiglia a un pattern di git, e ferma `scripts/check` anche quando l'hook è interrotto
 - Nelle skill `quality-gate` e `bugfix` la lezione in `review-context.md` si scrive prima dell'ultima revisione, che così la comprende
-- I test passano da 129 a 148
+- Il Markdown che istruisce gli agenti è riconosciuto anche con maiuscole diverse (`.claude/Skills`, `claude.md`), e i README dicono che fa scattare il gate
+- I test passano da 129 a 149
 
 ## 0.2.0 - 2026-12-31
 
