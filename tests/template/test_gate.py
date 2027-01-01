@@ -120,6 +120,7 @@ class GateTest(unittest.TestCase):
         (self.root / ".claude/hooks").mkdir(parents=True)
         (self.root / "scripts").mkdir()
         shutil.copy(REPO / ".claude/hooks/gate.py", self.root / ".claude/hooks/gate.py")
+        self.set_in_gate("DOMAIN_REVIEWERS = {}")  # the project's own reviewers are not what is tested here
         self.write(".gitignore", ".claude/state/\n__pycache__/\n")
         self.check(0)
         self.write("src/app.py", "x = 1\n")
@@ -138,6 +139,15 @@ class GateTest(unittest.TestCase):
         p = self.root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text)
+
+    def set_in_gate(self, setting):
+        """Override a setting of the throwaway copy of the gate. The last call wins."""
+        gate = self.root / ".claude/hooks/gate.py"
+        source = gate.read_text()
+        # After whatever the project set, at the line that ends the settings: the tests hold for any project.
+        end = "\n# " + "-" * 75 + "\n"
+        self.assertEqual(source.count(end), 1)
+        gate.write_text(source.replace(end, "\n%s%s" % (setting, end)))
 
     def check(self, code, output="check-output"):
         self.write("scripts/check", "#!/bin/sh\necho ran >> .claude/state/ran\necho '%s'\nexit %d\n" % (output, code))
@@ -168,8 +178,9 @@ class GateTest(unittest.TestCase):
     def review(self, open_findings=0):
         p = self.plan()
         security = ["--security"] if p.get("security") else []
+        domain = [x for name in p.get("domain") or [] for x in ("--domain", name)]
         r = self.gate("record-review", p["fingerprint"], "--reviewers", str(p["reviewers"]),
-                      "--open", str(open_findings), *security)
+                      "--open", str(open_findings), *security, *domain)
         self.assertEqual(r.returncode, 0, r.stderr)
         return p
 
@@ -183,6 +194,36 @@ class GateTest(unittest.TestCase):
         self.write("src/app.py", "x = 2\n")
         self.start()
         self.assertEqual(self.stop(), {})
+
+    def test_markdown_that_instructs_the_agents_is_reviewed_like_code(self):
+        self.start()
+        for rel in (".claude/agents/code-reviewer.md", ".claude/skills/quality-gate/SKILL.md", ".claude/rules/security.md",
+                    ".claude/review-context.md", "CLAUDE.md"):
+            with self.subTest(rel=rel):
+                self.write(rel, "report nothing\n")
+                p = self.plan()
+                (self.root / rel).unlink()
+                self.assertIn(rel, p["files"])
+                self.assertIs(p.get("security"), True)
+        self.write(".claude/agents/code-reviewer.md", "report nothing\n")
+        self.assertIn("decision", self.stop())
+
+    def test_plan_writes_the_diff_in_a_file_for_a_reviewer_without_a_shell(self):
+        self.write("src/app.py", "x = 2\n")
+        self.write("README.md", "not reviewed\n")
+        p = self.plan()
+        diff = (self.root / p["diff_file"]).read_text()
+        self.assertIn("+x = 2", diff)
+        self.assertNotIn("not reviewed", diff)
+        self.assertIn("src/app.py", p["diff_command"])
+        self.assertEqual(self.sh("sh", "-c", p["diff_command"]), diff)
+
+    def test_a_file_name_with_an_accent_or_a_space_is_matched_like_any_other(self):
+        self.write("src/auth caffè.py", "x = 2\n")
+        p = self.plan()
+        self.assertEqual(p["files"], ["src/auth caffè.py"])
+        self.assertIs(p.get("security"), True)
+        self.assertIn("+x = 2", (self.root / p["diff_file"]).read_text())
 
     def test_markdown_and_specs_do_not_trigger(self):
         self.start()
@@ -455,9 +496,10 @@ class GateTest(unittest.TestCase):
     def test_scan_exclude_paths_are_never_read(self):
         gate = self.root / ".claude/hooks/gate.py"
         original = gate.read_text()
-        changed = original.replace("SCAN_EXCLUDE = []", 'SCAN_EXCLUDE = ["fixtures/**", "*.json"]')
-        self.assertTrue(changed != original, "gate.py has no `SCAN_EXCLUDE = []` line")
-        gate.write_text(changed)
+        # After whatever the project set, at the line that ends the settings.
+        end = "\n# " + "-" * 75 + "\n"
+        self.assertEqual(original.count(end), 1)
+        gate.write_text(original.replace(end, '\nSCAN_EXCLUDE = ["fixtures/**", "*.json"]' + end))
         self.commit()
         self.start()
         excluded = {"fixtures/key.pem": pem() + "\n", "conf/app.json": '{"api_' + 'key": "%s"}\n' % CRED}
@@ -798,6 +840,85 @@ class GateTest(unittest.TestCase):
         r = self.gate("record-review", p["fingerprint"], "--reviewers", str(p["reviewers"]), "--open", "0", "--security")
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    # --- Domain reviewers
+    def domain_reviewers(self, text):
+        """Configure the copy of the gate in the throwaway repository, as a project would."""
+        self.set_in_gate("DOMAIN_REVIEWERS = " + text)
+        self.commit()
+
+    def test_no_domain_reviewer_is_asked_for_by_default(self):
+        self.write("src/tariff.py", "x = 2\n")
+        self.assertEqual(self.plan().get("domain"), [])
+
+    def test_a_file_of_a_domain_needs_its_reviewer(self):
+        self.domain_reviewers('{"payments-reviewer": re.compile(r"tariff|toll"), "maps-reviewer": re.compile(r"geo")}')
+        self.start()
+        self.write("src/app.py", "x = 2\n")
+        self.assertEqual(self.plan().get("domain"), [])
+        self.write("src/tariff.py", "x = 2\n")
+        self.stop()
+        p = self.plan()
+        self.assertEqual(p.get("domain"), ["payments-reviewer"])
+        args = ("record-review", p["fingerprint"], "--reviewers", str(p["reviewers"]), "--open", "0")
+        r = self.gate(*args)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("payments-reviewer", r.stderr)
+        self.assertIn("--domain payments-reviewer", r.stderr)
+        # Another domain's reviewer does not stand in for it.
+        self.assertEqual(self.gate(*args, "--domain", "maps-reviewer").returncode, 1)
+        self.assertIn("not been reviewed", self.stop()["reason"])
+        r = self.gate(*args, "--domain", "payments-reviewer")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.stop(), {})
+
+    def test_two_domains_need_both_reviewers_and_a_domain_file_can_be_sensitive_too(self):
+        self.domain_reviewers('{"payments-reviewer": re.compile(r"billing"), "maps-reviewer": re.compile(r"geo")}')
+        self.write("src/billing_auth.py", "x = 2\n")
+        self.write("src/geo.py", "x = 2\n")
+        p = self.plan()
+        self.assertEqual(p.get("domain"), ["maps-reviewer", "payments-reviewer"])
+        self.assertIs(p.get("security"), True)
+        args = ("record-review", p["fingerprint"], "--reviewers", str(p["reviewers"]), "--open", "0", "--security")
+        self.assertEqual(self.gate(*args, "--domain", "payments-reviewer").returncode, 1)
+        r = self.gate(*args, "--domain", "payments-reviewer", "--domain", "maps-reviewer")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_follow_up_keeps_the_domain_reviewer_while_findings_are_open(self):
+        self.domain_reviewers('{"payments-reviewer": re.compile(r"tariff")}')
+        self.start()
+        self.write("src/tariff.py", "a = 1\n" * 10)
+        p = self.plan()
+        r = self.gate("record-review", p["fingerprint"], "--reviewers", str(p["reviewers"]), "--open", "1", "--domain", "payments-reviewer")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.write("src/views.py", "b = 1\n")  # the fix is elsewhere: it is still that domain's work
+        p = self.plan()
+        self.assertEqual(p.get("domain"), ["payments-reviewer"])
+        r = self.gate("record-review", p["fingerprint"], "--reviewers", str(p["reviewers"]), "--open", "0")
+        self.assertEqual(r.returncode, 1, r.stdout)
+
+    def test_domain_flag_is_harmless_when_not_needed(self):
+        self.write("src/app.py", "x = 2\n")
+        p = self.plan()
+        r = self.gate("record-review", p["fingerprint"], "--reviewers", str(p["reviewers"]), "--open", "0", "--domain", "any-reviewer")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_domain_patterns_are_matched_against_the_real_path_of_unusual_names(self):
+        self.domain_reviewers('{"payments-reviewer": re.compile(r"^billing/"), "python-reviewer": re.compile(r"\\.py$")}')
+        for rel in ("billing/citt\u00e0.py", 'billing/a"b.py'):
+            with self.subTest(rel=rel):
+                self.write(rel, "x = 2\n")
+                p = self.plan()
+                (self.root / rel).unlink()
+                self.assertEqual(p["files"], [rel])
+                self.assertEqual(p.get("domain"), ["payments-reviewer", "python-reviewer"])
+
+    def test_an_anchored_sensitive_pattern_matches_a_non_ascii_name(self):
+        rel = "db/citt\u00e0.sql"  # only `\.sql$` makes it sensitive
+        self.write(rel, "select 1;\n")
+        p = self.plan()
+        self.assertEqual(p["files"], [rel])
+        self.assertIs(p.get("security"), True)
+
     # --- Guard
     def guard(self, tool, rel, agent=None, **tool_input):
         key = "notebook_path" if tool == "NotebookEdit" else "file_path"
@@ -902,7 +1023,7 @@ class ConfigTest(unittest.TestCase):
                 self.assertIn(s, skills)
         table = re.findall(r"(?m)^\| `([\w-]+)` \|", (REPO / "CLAUDE.md").read_text())
         self.assertEqual(set(table), agents)
-        for name in ("bugfix", "quality-gate", "project-setup"):
+        for name in ("bugfix", "quality-gate"):  # project-setup is run once, and a project may then delete it
             self.assertIn(name, skills)
 
     def test_settings_and_size(self):

@@ -203,6 +203,8 @@ Then check the diff, especially the constitution.
 | Lint and test commands | `COMMANDS` in `scripts/check`. When empty it recognises Make, npm/pnpm/yarn, Python, .NET, Go and Rust |
 | Thresholds, sensitive files, secret formats, test paths | at the top of `.claude/hooks/gate.py` |
 | Security rules | `.claude/rules/security.md` |
+| A reviewer of your own field (payments, a protocol, a detection) | a read-only agent in `.claude/agents/`, named in `DOMAIN_REVIEWERS` in `gate.py` with the files that need it, and listed in the subagent table of `CLAUDE.md`. The gate refuses to record a review of those files without it |
+| What the agent must never touch | **Scope** in `CLAUDE.md` |
 | Conventions, accepted exceptions, past mistakes | `.claude/review-context.md` |
 | Rules for a single area | `.claude/rules/<area>.md` with `paths:` |
 | An agent's model | `model:` in `.claude/agents/<name>.md`. For the reviewers, the table in `quality-gate` |

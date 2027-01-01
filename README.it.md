@@ -203,6 +203,8 @@ Poi controlla il diff, soprattutto la costituzione.
 | Comandi di lint e test | `COMMANDS` in `scripts/check`. Se è vuoto riconosce Make, npm/pnpm/yarn, Python, .NET, Go e Rust |
 | Soglie, file sensibili, formati dei segreti, percorsi dei test | in cima a `.claude/hooks/gate.py` |
 | Regole di sicurezza | `.claude/rules/security.md` |
+| Un revisore del tuo dominio (pagamenti, un protocollo, una rilevazione) | un agente di sola lettura in `.claude/agents/`, indicato in `DOMAIN_REVIEWERS` in `gate.py` con i file che lo richiedono, ed elencato nella tabella dei subagent di `CLAUDE.md`. Il gate rifiuta di registrare la revisione di quei file senza di lui |
+| Ciò che l'agente non deve mai toccare | **Scope** in `CLAUDE.md` |
 | Convenzioni, eccezioni accettate, errori già visti | `.claude/review-context.md` |
 | Regole per una sola area | `.claude/rules/<area>.md` con `paths:` |
 | Modello di un agente | `model:` in `.claude/agents/<nome>.md`. Per i revisori, la tabella in `quality-gate` |

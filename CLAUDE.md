@@ -10,6 +10,17 @@
 - **Check**: `scripts/check` runs lint, types and tests. It is the only definition of "passing".
 - **One test**: `[command]`
 
+## Scope
+
+<!-- Keep this section only if there is something the agent must never do even when the environment lets it. -->
+
+Work only inside this scope, even if the environment would let you go further. If a task seems to need anything out of scope, stop and ask the user; do not try it, and do not reach it another way.
+
+- **In scope**: [the repository's files, the local build and tests, the local or test environment]
+- **Never**: [production and customers' systems, real credentials and payments, hosts outside the test network, ...]
+
+If you notice that you did, or were about to do, something out of scope, stop and say so plainly in your reply, so that the user can review the run.
+
 ## How work is done
 
 Start the right flow yourself, without waiting for a command. You coordinate; the subagents do the specialised work.
@@ -19,6 +30,7 @@ Start the right flow yourself, without waiting for a command. You coordinate; th
 | Bug, error, stack trace, failing or flaky test | `bugfix` skill |
 | New feature, or a change in behaviour or in a contract | Spec Kit, below |
 | Small change with a clear result | Do it directly, with a test if behaviour changes |
+| A new version | `release` skill, started only by the user |
 | Code changed and ready to report | `quality-gate` skill |
 | Question, explanation, documentation | Answer. No flow |
 
@@ -36,9 +48,9 @@ Whoever writes the fix does not write its test, and does not review it. Give a s
 
 ## The gate
 
-When you finish a turn with changed code, a Stop hook runs `scripts/check`, then requires a recorded review of that exact code. Changes only to Markdown or specs do not trigger it, except for the secret scan.
+When you finish a turn with changed code, a Stop hook runs `scripts/check`, then requires a recorded review of that exact code. Changes only to Markdown or specs do not trigger it, except for the secret scan, and except for the Markdown that instructs the agents, which is reviewed like code: this file and `.claude/` (agents, skills, rules, the review context).
 
-- It also scans the added lines for secrets, and for sensitive files it requires `security-reviewer` among the reviews.
+- It also scans the added lines for secrets, and for sensitive files it requires `security-reviewer` among the reviews. Files of a field of this project require its own reviewer too (`DOMAIN_REVIEWERS` in `gate.py`): [none yet].
 - Fix what it reports. Never get past it by weakening a test, `scripts/check` or the hook, or by recording a review that did not happen.
 - To stop and ask the user for a decision while code is unfinished, run `python3 .claude/hooks/gate.py defer "<reason>"`, and say plainly that the gate has not passed.
 - "Done" means that you saw the check pass. If something was not run, say so.
@@ -52,6 +64,10 @@ Principles: `.specify/memory/constitution.md`. Read them before planning a chang
 - Run `quality-gate` at the end of each user story, with the path of the spec, not only at the end of the feature.
 - A plan for a feature that handles outside input, personal data, credentials, money or permissions lists its abuse cases. `test-writer` turns each one into a test.
 - A bug fix needs no specification, unless the specification itself is wrong.
+- The steps give no permission to commit, push or merge.
+- A document to review is shown, not only named: when a step asks the user to read a specification, a plan or a task list, give a link to a private page or show the content in the reply. A path alone cannot be opened from a terminal.
+- `specs/` is a history. Do not edit a delivered specification: a changed requirement gets a new directory that links to the old one.
+- Say what was not proven. A report lists what was run and seen, and apart from it what was only read or assumed.
 
 ## Rules
 

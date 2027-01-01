@@ -1,5 +1,17 @@
 # Changelog
 
+## Non rilasciato
+
+- Revisori di dominio: `DOMAIN_REVIEWERS` in `gate.py` associa un agente del progetto ai file che lo richiedono. `plan` li elenca in `domain`, e `record-review` rifiuta senza `--domain <agente>` per ciascuno
+- `CLAUDE.md`: sezione **Scope** (ciò che l'agente non deve mai fare, e l'obbligo di dirlo se è successo), le specifiche consegnate non si modificano, un documento da rivedere si mostra e non si nomina soltanto, si dice ciò che non è stato provato
+- Skill `release`: prepara una versione e si ferma prima di commit, tag e push
+- `speckit-specify`, `speckit-plan` e `speckit-tasks` mostrano il documento da rivedere come pagina o nella risposta
+- Il Markdown che istruisce gli agenti (`CLAUDE.md`, `.claude/agents`, `.claude/skills`, `.claude/rules`, `.claude/review-context.md`) è rivisto come il codice (`INCLUDE` in `gate.py`) ed è sensibile, come `scripts/check`
+- `plan` scrive il diff in un file (`diff_file`) per i revisori senza shell, e `diff_command` elenca i file
+- I nomi di file con accenti o spazi sono riconosciuti; un controllo che non termina viene fermato con tutto ciò che ha avviato; l'output di `scripts/check` è marcato come dato; `bug-fixer` non può modificare CI e Makefile
+- Negati `git … --output` e `git … --no-index`, che le regole di sola lettura avrebbero approvato
+- I test passano da 129 a 139
+
 ## 0.2.0 - 2026-12-31
 
 - Sicurezza nel flusso: principio VI della costituzione, `.claude/rules/security.md`, casi di abuso nel piano e nei test

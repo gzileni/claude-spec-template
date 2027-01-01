@@ -535,6 +535,7 @@ def step_script(name):
     return textwrap.dedent("\n".join(body) + "\n")
 
 
+@unittest.skipUnless((REPO / ".github/workflows/check.yml").is_file(), "this project has another CI workflow")
 class CiProjectChecksTest(unittest.TestCase):
     """The "Project checks" step, run as GitHub runs it by default (`bash -e`), around a fake scripts/check."""
 
