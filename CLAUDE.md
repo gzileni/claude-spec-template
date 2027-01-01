@@ -48,7 +48,7 @@ Whoever writes the fix does not write its test, and does not review it. Give a s
 
 ## The gate
 
-When you finish a turn with changed code, a Stop hook runs `scripts/check`, then requires a recorded review of that exact code. Changes only to Markdown or specs do not trigger it, except for the secret scan, and except for the Markdown that instructs the agents, which is reviewed like code: this file and `.claude/` (agents, skills, rules, the review context).
+When you finish a turn with changed code, a Stop hook runs `scripts/check`, then requires a recorded review of that exact code. Changes only to Markdown or specs do not trigger it, except for the secret scan, and except for the Markdown that instructs the agents, which is reviewed like code: this file, `.claude/` (agents, skills, rules, the review context) and `.specify/`, except bug reports.
 
 - It also scans the added lines for secrets, and for sensitive files it requires `security-reviewer` among the reviews. Files of a field of this project require its own reviewer too (`DOMAIN_REVIEWERS` in `gate.py`): [none yet].
 - Fix what it reports. Never get past it by weakening a test, `scripts/check` or the hook, or by recording a review that did not happen.
