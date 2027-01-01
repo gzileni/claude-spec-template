@@ -176,7 +176,7 @@ def snapshot(root, base):
         git(root, "add", "-A", env=env)
         tree = git(root, "write-tree", env=env)
     # With -z a name is never quoted: one with an accent or a space is matched like any other.
-    fields = (git_bytes(root, "diff-tree", "-r", "--no-renames", "-z", base, tree) or b"").decode("utf-8", "replace").split("\0")
+    fields = git_strict(root, "diff-tree", "-r", "--no-renames", "-z", base, tree).decode("utf-8", "replace").split("\0")
     raw = "".join("%s\t%s\n" % (meta, name) for meta, name in zip(fields[0::2], fields[1::2]) if gated(name))
     if not raw:
         return None, tree
@@ -194,9 +194,9 @@ def current(root, sid=None):
     return base, fp, tree
 
 
-def measure(root, old, new):
+def measure(root, old, new, *pathspec):
     files, lines = [], 0
-    rows = (git_bytes(root, "diff-tree", "-r", "--no-renames", "--numstat", "-z", old, new) or b"").decode("utf-8", "replace")
+    rows = git_strict(root, "diff-tree", "-r", "--no-renames", "--numstat", "-z", old, new, "--", *pathspec).decode("utf-8", "replace")
     for row in rows.split("\0"):
         if row.count("\t") < 2:
             continue
@@ -243,6 +243,14 @@ def unquote(name):
 def git_bytes(root, *args):
     r = subprocess.run(["git", "-C", str(root), *args], capture_output=True)
     return r.stdout if r.returncode == 0 else None
+
+
+def git_strict(root, *args):
+    """The same, for output that decides what is checked: a failure must not read as "nothing changed"."""
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True)
+    if r.returncode:
+        raise RuntimeError("git %s: %s" % (args[0], r.stderr.decode("utf-8", "replace").strip()))
+    return r.stdout
 
 
 def added_lines(root, old, new):
@@ -351,17 +359,21 @@ def cmd_plan(root):
     security = carried or any(SENSITIVE.search(f) for f in files)
     domain = sorted(set(n for n in carried_domain if n in DOMAIN_REVIEWERS)
                     | set(n for n, rx in DOMAIN_REVIEWERS.items() if any(rx.search(f) for f in files)))
-    update_receipt(root, fp, base=base, tree=tree, tier=tier, security=security, domain=domain)
+    # Literal: git would read a name such as `:!src` as a pattern, and hide the other files from the reviewers.
+    paths = [":(top,literal)" + f for f in files]
+    if measure(root, old, tree, *paths)[0] != files:
+        raise RuntimeError("git cannot show the diff of every changed file (a name that is not UTF-8?)")
     # For a reviewer with no shell, and so that every reviewer sees the same lines: the diff itself, in a file.
     diff_file = root / ".claude/state" / ("review-%s.diff" % fp)
     diff_file.parent.mkdir(parents=True, exist_ok=True)
-    diff_file.write_bytes(git_bytes(root, "diff", "--no-color", "--no-ext-diff", old, tree, "--", *files) or b"")
+    diff_file.write_bytes(git_strict(root, "diff", "--no-color", "--no-ext-diff", old, tree, "--", *paths))
+    update_receipt(root, fp, base=base, tree=tree, tier=tier, security=security, domain=domain)
     print(json.dumps({
         "fingerprint": fp, "tier": tier, "reviewers": REVIEWERS[tier], "security": security, "domain": domain,
         "lines": lines, "files": files,
         "follow_up_of": follow_up,
         "diff_file": diff_file.relative_to(root).as_posix(),
-        "diff_command": "git diff %s %s -- %s" % (old[:12], tree[:12], " ".join(shlex.quote(f) for f in files)),
+        "diff_command": "git diff %s %s -- %s" % (old[:12], tree[:12], " ".join(shlex.quote(f) for f in paths)),
     }, indent=1))
     return 0
 
@@ -423,23 +435,42 @@ def cmd_status(root):
     return 0
 
 
-def run_check(root):
+def stop_group(p):
+    """Kill a process and everything in its group, without waiting for a child that left the group and holds the pipe."""
     try:
-        # In a group of its own, so that a check that does not finish is stopped with everything it started.
-        p = subprocess.Popen([str(root / "scripts/check")], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
-    except OSError as e:
-        return 3, "scripts/check cannot run: %s" % e
+        os.killpg(p.pid, signal.SIGKILL)
+    except OSError:
+        p.kill()
     try:
-        out, _ = p.communicate(timeout=CHECK_TIMEOUT)
-        return p.returncode, out
+        p.wait(timeout=5)
     except subprocess.TimeoutExpired:
+        pass
+    p.stdout.close()
+
+
+def run_check(root):
+    # The check has a group of its own, so that it can be stopped with everything it started. A signal sent to
+    # the group of this hook does not reach it: turn the signal into an exception, and stop the check on any exception.
+    def leave(signum, _frame):
+        sys.exit(128 + signum)
+    before = {s: signal.signal(s, leave) for s in (signal.SIGTERM, signal.SIGHUP)}
+    try:
         try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except OSError:
-            p.kill()
-        p.communicate()
-        return 124, "scripts/check did not finish in %d seconds." % CHECK_TIMEOUT
+            p = subprocess.Popen([str(root / "scripts/check")], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
+        except OSError as e:
+            return 3, "scripts/check cannot run: %s" % e
+        try:
+            out, _ = p.communicate(timeout=CHECK_TIMEOUT)
+            return p.returncode, out
+        except BaseException as e:
+            stop_group(p)
+            if isinstance(e, subprocess.TimeoutExpired):
+                return 124, "scripts/check did not finish in %d seconds." % CHECK_TIMEOUT
+            raise
+    finally:
+        for signum, handler in before.items():
+            signal.signal(signum, handler)
 
 
 # --- Hooks ------------------------------------------------------------------

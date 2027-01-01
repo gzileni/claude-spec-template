@@ -29,10 +29,8 @@ Several independent reviewers, each on a different model, then one aggregator th
 
 5. **Record.** Run `python3 .claude/hooks/gate.py record-review <fingerprint> --reviewers <completed> --open <open count>`, with `--security` if the `security-reviewer` completed, and `--domain <agent>` for each domain reviewer that completed. Record the aggregator's count, not your own.
 
-6. **Fix.** For each confirmed critical or moderate finding: `test-writer` adds a failing test when the defect can be tested, then `bug-fixer` fixes it. Then go back to step 1. After two rounds with findings still open, stop and give the user the list. If you think a confirmed finding is wrong, show the user the evidence: do not record it as closed.
+6. **Fix.** For each confirmed critical or moderate finding: `test-writer` adds a failing test when the defect can be tested, then `bug-fixer` fixes it. If it is a mistake this project could repeat, add one line to `.claude/review-context.md` now: that file is reviewed like code, so a line added after the last review would need another one. Then go back to step 1. After two rounds with findings still open, stop and give the user the list. If you think a confirmed finding is wrong, show the user the evidence: do not record it as closed.
 
    Do not fix low findings. List them.
-
-7. **Learn.** If a confirmed finding is a mistake this project could repeat, add one line to `.claude/review-context.md`.
 
 Report: check result (with any audit it declared as skipped), tier and models used, whether the security review and each domain review ran, what was confirmed and fixed, low findings, anything unresolved.

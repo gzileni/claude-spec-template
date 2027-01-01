@@ -10,7 +10,9 @@
 - `plan` scrive il diff in un file (`diff_file`) per i revisori senza shell, e `diff_command` elenca i file
 - I nomi di file con accenti o spazi sono riconosciuti; un controllo che non termina viene fermato con tutto ciò che ha avviato; l'output di `scripts/check` è marcato come dato; `bug-fixer` non può modificare CI e Makefile
 - Negati `git … --output` e `git … --no-index`, che le regole di sola lettura avrebbero approvato
-- I test passano da 129 a 139
+- Il gate non tace più quando git fallisce, mostra ai revisori ogni file anche se il nome somiglia a un pattern di git, e ferma `scripts/check` anche quando l'hook è interrotto
+- Nelle skill `quality-gate` e `bugfix` la lezione in `review-context.md` si scrive prima dell'ultima revisione, che così la comprende
+- I test passano da 129 a 148
 
 ## 0.2.0 - 2026-12-31
 

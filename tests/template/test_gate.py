@@ -3,9 +3,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -110,6 +112,34 @@ REFERENCES = [
     assign("pass" + "word", "os.environ.DB_PASSWORD_V2"),
     assign("SUBJECT_TOK" + "EN", "urn:ietf:params:oauth:token-type:access_token2"),
 ]
+
+
+def alive(pid):
+    """Is the process still running? A zombie is not."""
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+
+def wait_for(condition, limit):
+    """Poll until `condition` holds, for at most `limit` seconds."""
+    end = time.monotonic() + limit
+    while not condition():
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def kill_listed(pid_file):
+    """Cleanup: kill whatever is still running of the processes listed in `pid_file`."""
+    if not pid_file.exists():
+        return
+    for pid in map(int, pid_file.read_text().split()):
+        if alive(pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 class GateTest(unittest.TestCase):
@@ -918,6 +948,124 @@ class GateTest(unittest.TestCase):
         p = self.plan()
         self.assertEqual(p["files"], [rel])
         self.assertIs(p.get("security"), True)
+
+    # --- A file name is a name, not a pathspec
+    def assert_plan_shows_the_change_next_to(self, hostile):
+        """src/auth.py changes together with a new file called `hostile`: both diffs must hold the change."""
+        self.write("src/auth.py", "allowed = 1\n")
+        self.commit()
+        self.write("src/auth.py", "allowed = 2\n")
+        self.write(hostile, "y = 1\n")
+        p = self.plan()
+        self.assertEqual(sorted(p["files"]), sorted([hostile, "src/auth.py"]))
+        with self.subTest("diff_file"):
+            self.assertIn("+allowed = 2", (self.root / p["diff_file"]).read_text())
+        with self.subTest("diff_command"):
+            r = subprocess.run(["sh", "-c", p["diff_command"]], cwd=self.root, capture_output=True, text=True)
+            self.assertIn("+allowed = 2", r.stdout, "exit %d: %s" % (r.returncode, r.stderr))
+
+    def test_a_file_named_like_an_exclusion_does_not_hide_other_changes(self):
+        self.assert_plan_shows_the_change_next_to(":!src")
+
+    def test_a_directory_named_like_an_exclusion_does_not_hide_other_changes(self):
+        self.assert_plan_shows_the_change_next_to(":!src/auth.py")
+
+    def test_a_file_named_like_unknown_pathspec_magic_does_not_hide_other_changes(self):
+        self.assert_plan_shows_the_change_next_to(":(zz)a")
+
+    # --- A failing git is not "no changes"
+    def lose_the_start_commit(self):
+        """No remote: the commit the session started from is amended away and pruned, then the code changes."""
+        self.start()
+        old = self.sh("git", "rev-parse", "HEAD").strip()
+        self.sh("git", "commit", "-q", "--amend", "-m", "amended")
+        self.assertNotEqual(self.sh("git", "rev-parse", "HEAD").strip(), old)
+        self.sh("git", "reflog", "expire", "--expire=now", "--all")
+        self.sh("git", "gc", "-q", "--prune=now")
+        gone = subprocess.run(["git", "cat-file", "-e", old + "^{commit}"], cwd=self.root, capture_output=True)
+        self.assertNotEqual(gone.returncode, 0, "the start commit was not pruned")
+        self.write("src/app.py", "x = 2\n")
+
+    def test_plan_fails_when_git_cannot_compare_with_the_start_commit(self):
+        self.lose_the_start_commit()
+        # Not self.gate: any way of failing is accepted here, an uncaught error included.
+        r = subprocess.run([sys.executable, str(self.root / ".claude/hooks/gate.py"), "plan"], cwd=self.root,
+                           capture_output=True, text=True, env=dict(os.environ, CLAUDE_PROJECT_DIR=str(self.root)))
+        self.assertNotEqual(r.returncode, 0, "plan succeeded although git failed: " + r.stdout)
+
+    def test_stop_says_nothing_was_verified_when_git_cannot_compare_with_the_start_commit(self):
+        self.lose_the_start_commit()
+        out = self.stop()
+        self.assertIn("nothing was verified", out.get("systemMessage", ""), out)
+
+    # --- The check does not outlive the gate
+    def slow_check(self, script, **settings):
+        """Install `script` as scripts/check, then start a session and change the code."""
+        self.write("scripts/check", "#!/bin/sh\n" + script)
+        for name, value in settings.items():
+            self.set_in_gate("%s = %r" % (name, value))
+        self.commit()
+        self.start()
+        self.write("src/app.py", "x = 2\n")
+
+    def check_with_a_child(self, **settings):
+        """A check that waits for a child of its own. Returns the file that lists both pids."""
+        pids = self.dir / "pids"
+        self.addCleanup(kill_listed, pids)
+        self.slow_check('sleep 60 &\necho "$$ $!" > "%s.tmp"\nmv "%s.tmp" "%s"\nwait\n' % (pids, pids, pids), **settings)
+        return pids
+
+    def assert_interrupting_the_hook_stops_the_check(self, signum):
+        pids = self.check_with_a_child()
+        hook = subprocess.Popen(
+            [sys.executable, str(self.root / ".claude/hooks/gate.py"), "stop"], cwd=self.root, stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, CLAUDE_PROJECT_DIR=str(self.root),
+                                                                           CLAUDE_GATE="on"),
+            start_new_session=True,  # a group of its own, to be signalled as a whole
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))  # even if the tests run with it ignored
+        self.addCleanup(hook.wait)
+        self.addCleanup(hook.kill)
+        hook.stdin.write(json.dumps({"session_id": "s", "cwd": str(self.root)}).encode())
+        hook.stdin.close()
+        self.assertTrue(wait_for(pids.exists, 30), "the check did not start")
+        os.killpg(hook.pid, signum)
+        started = [int(p) for p in pids.read_text().split()]
+        wait_for(lambda: not any(map(alive, started)), 10)
+        self.assertEqual([p for p in started if alive(p)], [], "the check or its child outlived the interrupted hook")
+        self.assertTrue(wait_for(lambda: hook.poll() is not None, 10), "the interrupted hook did not end")
+
+    def test_terminating_the_hook_stops_the_check(self):
+        self.assert_interrupting_the_hook_stops_the_check(signal.SIGTERM)
+
+    def test_interrupting_the_hook_stops_the_check(self):
+        self.assert_interrupting_the_hook_stops_the_check(signal.SIGINT)
+
+    def test_a_check_over_the_time_limit_is_killed_with_its_children(self):
+        pids = self.check_with_a_child(CHECK_TIMEOUT=3)
+        out = self.stop()
+        self.assertEqual(out.get("decision"), "block", out)
+        self.assertIn("did not finish", out["reason"])
+        started = [int(p) for p in pids.read_text().split()]
+        wait_for(lambda: not any(map(alive, started)), 10)
+        self.assertEqual([p for p in started if alive(p)], [], "the check or its child survived the time limit")
+
+    def test_a_detached_process_does_not_hold_the_gate_past_the_time_limit(self):
+        pids, child = self.dir / "detached", self.dir / "child.py"
+        self.addCleanup(kill_listed, pids)
+        # In a session of its own, so that killing the group of the check misses it; it keeps the output open.
+        child.write_text("import os, sys, time\n"
+                         "os.setsid()\n"
+                         "with open(sys.argv[1], 'w') as f:\n"
+                         "    f.write(str(os.getpid()))\n"
+                         "time.sleep(25)\n")
+        self.slow_check('"%s" "%s" "%s" &\nexec sleep 60\n' % (sys.executable, child, pids), CHECK_TIMEOUT=3)
+        began = time.monotonic()
+        out = self.stop()
+        elapsed = time.monotonic() - began
+        self.assertTrue(pids.exists(), "the detached process never started: nothing was tested")
+        self.assertLess(elapsed, 15, "the gate waited for a process that outlives the 3 second limit")
+        self.assertEqual(out.get("decision"), "block", out)
+        self.assertIn("did not finish", out["reason"])
 
     # --- Guard
     def guard(self, tool, rel, agent=None, **tool_input):
