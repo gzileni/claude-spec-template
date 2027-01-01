@@ -131,7 +131,8 @@ flowchart TD
   W & Q --> S
 ```
 
-- **Non scatta** per file Markdown e specifiche, per modifiche che c'erano già all'apertura, o mentre dei subagent stanno lavorando. Fa eccezione la ricerca dei segreti: legge ogni riga aggiunta nella sessione, Markdown compreso.
+- **Non scatta** per i normali file Markdown e le specifiche, per modifiche che c'erano già all'apertura, o mentre dei subagent stanno lavorando. Fa eccezione la ricerca dei segreti: legge ogni riga aggiunta nella sessione, Markdown compreso.
+- **Il Markdown che istruisce gli agenti** è rivisto come il codice, e lo fa scattare: `CLAUDE.md`, e in `.claude/` gli agenti, le skill, le regole e il contesto di revisione.
 - **L'impronta** dipende dal contenuto dei file. Un commit non la cambia, una modifica sì.
 - **Nessun test da eseguire** non vale come successo.
 - **Dopo 5 blocchi** si arrende e ti avvisa che il controllo non è passato.

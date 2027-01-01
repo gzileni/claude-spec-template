@@ -88,10 +88,11 @@ EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 def gated(rel):
     """Does a change to this file count for the checks and the review?"""
-    def matches(patterns):
+    def matches(rel, patterns):
         # A pattern without a slash holds at any depth, as a file name; one with a slash is a path from the root.
         return any(fnmatch.fnmatch(rel if "/" in p else rel.rsplit("/", 1)[-1], p) for p in patterns)
-    return matches(INCLUDE) or not matches(EXCLUDE)
+    # Any letter case: where the file system ignores it, `.claude/Skills` instructs the agents like `.claude/skills`.
+    return matches(rel.lower(), [p.lower() for p in INCLUDE]) or not matches(rel, EXCLUDE)
 
 
 def git(root, *args, env=None, check=True):

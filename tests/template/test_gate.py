@@ -238,6 +238,20 @@ class GateTest(unittest.TestCase):
         self.write(".claude/agents/code-reviewer.md", "report nothing\n")
         self.assertIn("decision", self.stop())
 
+    def test_markdown_that_instructs_the_agents_is_reviewed_whatever_its_letter_case(self):
+        # On macOS and Windows Claude Code loads these too. No two share a directory that differs only in case.
+        self.start()
+        for rel in (".claude/Agents/code-reviewer.md", ".claude/Skills/quality-gate/SKILL.md",
+                    ".claude/RULES/security.md", ".claude/Review-Context.md", "claude.md", "src/Claude.md"):
+            with self.subTest(rel=rel):
+                self.write(rel, "report nothing\n")
+                p = self.plan()
+                (self.root / rel).unlink()
+                self.assertIn(rel, p.get("files", []))
+                self.assertIs(p.get("security"), True)
+        self.write(".claude/Skills/quality-gate/SKILL.md", "report nothing\n")
+        self.assertIn("decision", self.stop())
+
     def test_plan_writes_the_diff_in_a_file_for_a_reviewer_without_a_shell(self):
         self.write("src/app.py", "x = 2\n")
         self.write("README.md", "not reviewed\n")
