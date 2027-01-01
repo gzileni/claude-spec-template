@@ -82,7 +82,7 @@ EXCLUDE = ["*.md", "specs/**", ".specify/bugs/**", ".specify/feature.json", ".cl
 # Unless they are one of these: what tells the agents and the reviewers what to do is reviewed like code.
 INCLUDE = ["CLAUDE.md", ".claude/agents/**", ".claude/skills/**", ".claude/rules/**", ".claude/review-context.md",
            ".specify/memory/**", ".specify/templates/**", ".specify/presets/**", ".specify/extensions/**",
-           ".specify/scripts/**", ".specify/workflows/**"]
+           ".specify/integrations/**", ".specify/scripts/**", ".specify/workflows/**"]
 # ---------------------------------------------------------------------------
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
