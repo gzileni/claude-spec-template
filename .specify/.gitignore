@@ -12,3 +12,14 @@ extensions/*/local-config.yml
 # Execution consent is stored separately in the user's local trust registry.
 integrations/packages/
 integrations/packages.json
+
+# State that the Specify CLI writes while it works. The quality gate reviews the rest of .specify/, and does not see
+# an ignored file; one that is committed anyway is reviewed.
+/workflows/runs/
+/workflows/steps/.cache/
+/workflows/.cache/
+/extensions/.cache/
+/extensions/.backup/
+/presets/.cache/
+/integrations/.cache/
+/.*-install.lock

@@ -6,15 +6,16 @@
 - `CLAUDE.md`: sezione **Scope** (ciò che l'agente non deve mai fare, e l'obbligo di dirlo se è successo), le specifiche consegnate non si modificano, un documento da rivedere si mostra e non si nomina soltanto, si dice ciò che non è stato provato
 - Skill `release`: prepara una versione e si ferma prima di commit, tag e push
 - `speckit-specify`, `speckit-plan` e `speckit-tasks` mostrano il documento da rivedere come pagina o nella risposta
-- Il Markdown che istruisce gli agenti (`CLAUDE.md`, `.claude/agents`, `.claude/skills`, `.claude/rules`, `.claude/review-context.md`) è rivisto come il codice (`INCLUDE` in `gate.py`) ed è sensibile, come `scripts/check`
-- `plan` scrive il diff in un file (`diff_file`) per i revisori senza shell, e `diff_command` elenca i file
+- Il Markdown che istruisce gli agenti (`CLAUDE.md`, `.claude/agents`, `.claude/skills`, `.claude/rules`, `.claude/review-context.md`, e in `.specify/` costituzione, modelli, preset, estensioni, script e workflow; lo stato che Spec Kit scrive è ignorato da git) è rivisto come il codice (`INCLUDE` in `gate.py`) ed è sensibile, come `scripts/check`
+- `plan` scrive il diff in un file (`diff_file`) per i revisori senza shell, e `diff_command` confronta due alberi con i soli file da rivedere: vale per ogni nome di file e per qualunque numero di file
 - I nomi di file con accenti o spazi sono riconosciuti; un controllo che non termina viene fermato con tutto ciò che ha avviato; l'output di `scripts/check` è marcato come dato; `bug-fixer` non può modificare CI e Makefile
 - Negati `git … --output` e `git … --no-index`, che le regole di sola lettura avrebbero approvato
 - Tolta da `settings.json` la regola che approvava ogni `git diff`, anche con percorsi fuori dal repository: ora decidono i controlli di Claude Code, che può ancora eseguire senza conferma i diff di sola lettura dentro il repository
-- Il gate non tace più quando git fallisce, mostra ai revisori ogni file anche se il nome somiglia a un pattern di git, e ferma `scripts/check` anche quando l'hook è interrotto
+- Il gate non tace più quando git fallisce, mostra ai revisori ogni file anche se il nome somiglia a un pattern di git, e ferma `scripts/check` anche quando l'hook è interrotto, pure mentre lo sta avviando. Un segnale ignorato da chi avvia l'hook (`nohup`) resta ignorato
+- I diff scritti da `plan` si cancellano dopo 30 giorni
 - Nelle skill `quality-gate` e `bugfix` la lezione in `review-context.md` si scrive prima dell'ultima revisione, che così la comprende
 - Il Markdown che istruisce gli agenti è riconosciuto anche con maiuscole diverse (`.claude/Skills`, `claude.md`), e i README dicono che fa scattare il gate
-- I test passano da 129 a 149
+- I test passano da 129 a 164
 
 ## 0.2.0 - 2026-12-31
 
