@@ -7,8 +7,7 @@
       "Bash(python3 .claude/hooks/gate.py *)",
       "Bash(git status *)",
       "Bash(git log *)",
-      "Bash(git show *)",
-      "Bash(git blame *)"
+      "Bash(git show *)"
     ],
     "deny": [
       "Bash(git * --output*)",
