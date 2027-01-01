@@ -19,7 +19,6 @@ import fnmatch
 import json
 import os
 import re
-import shlex
 import signal
 import subprocess
 import sys
@@ -39,7 +38,8 @@ SENSITIVE = re.compile(
     r"|migrat|\.sql$|dockerfile|\.github/workflows|terraform|\.tf$|\.bicep$"
     r"|jwt|webhook|upload|(^|[/_.-])cors|\.claude/(settings|hooks)"
     # The gate itself and what instructs the agents: whoever weakens them weakens every later review.
-    r"|\.claude/(agents|skills|rules|review-context)|(^|/)claude\.md$|^scripts/check$|^tests/template/",
+    r"|\.claude/(agents|skills|rules|review-context)|(^|/)claude\.md$|^scripts/check$|^tests/template/"
+    r"|^\.specify/",
     re.I,
 )  # a change to one of these also needs the security-reviewer
 # Reviewers of this project's own domain: the name of an agent in .claude/agents, and the files whose change needs it.
@@ -78,9 +78,11 @@ TEST_PATH = re.compile(
     r"|\.(test|spec)\.[cm]?[jt]sx?$|Tests?\.(cs|java|kt|swift)$"
 )
 # Changes only to these never trigger the gate.
-EXCLUDE = ["*.md", "specs/**", ".specify/**", ".claude/state/**", ".claude/worktrees/**", "LICENSE*"]
-# Unless they are one of these: Markdown that tells the agents and the reviewers what to do is reviewed like code.
-INCLUDE = ["CLAUDE.md", ".claude/agents/**", ".claude/skills/**", ".claude/rules/**", ".claude/review-context.md"]
+EXCLUDE = ["*.md", "specs/**", ".specify/bugs/**", ".specify/feature.json", ".claude/state/**", ".claude/worktrees/**", "LICENSE*"]
+# Unless they are one of these: what tells the agents and the reviewers what to do is reviewed like code.
+INCLUDE = ["CLAUDE.md", ".claude/agents/**", ".claude/skills/**", ".claude/rules/**", ".claude/review-context.md",
+           ".specify/memory/**", ".specify/templates/**", ".specify/presets/**", ".specify/extensions/**",
+           ".specify/scripts/**", ".specify/workflows/**"]
 # ---------------------------------------------------------------------------
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -181,8 +183,7 @@ def snapshot(root, base):
     raw = "".join("%s\t%s\n" % (meta, name) for meta, name in zip(fields[0::2], fields[1::2]) if gated(name))
     if not raw:
         return None, tree
-    r = subprocess.run(["git", "-C", str(root), "hash-object", "--stdin"], input=raw, capture_output=True, text=True)
-    return r.stdout.strip()[:16], tree
+    return git_strict(root, "hash-object", "--stdin", input=raw.encode()).decode().strip()[:16], tree
 
 
 def current(root, sid=None):
@@ -195,9 +196,9 @@ def current(root, sid=None):
     return base, fp, tree
 
 
-def measure(root, old, new, *pathspec):
+def measure(root, old, new):
     files, lines = [], 0
-    rows = git_strict(root, "diff-tree", "-r", "--no-renames", "--numstat", "-z", old, new, "--", *pathspec).decode("utf-8", "replace")
+    rows = git_strict(root, "diff-tree", "-r", "--no-renames", "--numstat", "-z", old, new).decode("utf-8", "replace")
     for row in rows.split("\0"):
         if row.count("\t") < 2:
             continue
@@ -207,6 +208,29 @@ def measure(root, old, new, *pathspec):
         files.append(path)
         lines += sum(int(n) for n in (added, removed) if n.isdigit())
     return files, lines
+
+
+def trees_to_review(root, old, new):
+    """Two trees that hold only the gated files that differ, so that a plain diff of them is what to review.
+
+    The names never go on a command line: git would read `:!src` as a pattern, rewrite a decomposed accent on
+    macOS, and refuse a list that is too long.
+    """
+    fields = git_strict(root, "diff-tree", "-r", "--no-renames", "-z", old, new).split(b"\0")
+    sides = [], []
+    for meta, name in zip(fields[0::2], fields[1::2]):
+        if gated(name.decode("utf-8", "replace")):
+            old_mode, new_mode, old_blob, new_blob = meta.lstrip(b":").split()[:4]
+            for side, mode, blob in zip(sides, (old_mode, new_mode), (old_blob, new_blob)):
+                if mode != b"000000":  # the file exists on this side
+                    side.append(b"%s %s\t%s\0" % (mode, blob, name))
+    trees = []
+    for side in sides:
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, GIT_INDEX_FILE=os.path.join(tmp, "index"))
+            git_strict(root, "update-index", "-z", "--index-info", input=b"".join(side), env=env)
+            trees.append(git_strict(root, "write-tree", env=env).decode().strip())
+    return trees
 
 
 def pick_tier(files, lines):
@@ -246,9 +270,9 @@ def git_bytes(root, *args):
     return r.stdout if r.returncode == 0 else None
 
 
-def git_strict(root, *args):
+def git_strict(root, *args, **run):
     """The same, for output that decides what is checked: a failure must not read as "nothing changed"."""
-    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True)
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, **run)
     if r.returncode:
         raise RuntimeError("git %s: %s" % (args[0], r.stderr.decode("utf-8", "replace").strip()))
     return r.stdout
@@ -360,21 +384,20 @@ def cmd_plan(root):
     security = carried or any(SENSITIVE.search(f) for f in files)
     domain = sorted(set(n for n in carried_domain if n in DOMAIN_REVIEWERS)
                     | set(n for n, rx in DOMAIN_REVIEWERS.items() if any(rx.search(f) for f in files)))
-    # Literal: git would read a name such as `:!src` as a pattern, and hide the other files from the reviewers.
-    paths = [":(top,literal)" + f for f in files]
-    if measure(root, old, tree, *paths)[0] != files:
-        raise RuntimeError("git cannot show the diff of every changed file (a name that is not UTF-8?)")
+    before, after = trees_to_review(root, old, tree)
+    if measure(root, before, after) != (files, lines):
+        raise RuntimeError("git cannot show the diff of every changed file")
     # For a reviewer with no shell, and so that every reviewer sees the same lines: the diff itself, in a file.
     diff_file = root / ".claude/state" / ("review-%s.diff" % fp)
     diff_file.parent.mkdir(parents=True, exist_ok=True)
-    diff_file.write_bytes(git_strict(root, "diff", "--no-color", "--no-ext-diff", old, tree, "--", *paths))
+    diff_file.write_bytes(git_strict(root, "diff", "--no-color", "--no-ext-diff", before, after, "--"))
     update_receipt(root, fp, base=base, tree=tree, tier=tier, security=security, domain=domain)
     print(json.dumps({
         "fingerprint": fp, "tier": tier, "reviewers": REVIEWERS[tier], "security": security, "domain": domain,
         "lines": lines, "files": files,
         "follow_up_of": follow_up,
         "diff_file": diff_file.relative_to(root).as_posix(),
-        "diff_command": "git diff %s %s -- %s" % (old[:12], tree[:12], " ".join(shlex.quote(f) for f in paths)),
+        "diff_command": "git diff %s %s --" % (before, after),
     }, indent=1))
     return 0
 
@@ -452,16 +475,29 @@ def stop_group(p):
 def run_check(root):
     # The check has a group of its own, so that it can be stopped with everything it started. A signal sent to
     # the group of this hook does not reach it: turn the signal into an exception, and stop the check on any exception.
+    # Until `watching`, a signal is only noted: an exception then would lose the check that is being started.
+    watching, noted = False, None
+
     def leave(signum, _frame):
-        sys.exit(128 + signum)
-    before = {s: signal.signal(s, leave) for s in (signal.SIGTERM, signal.SIGHUP)}
+        nonlocal noted
+        noted = signum
+        if watching:
+            sys.exit(128 + signum)
+    # A signal that this hook was started to ignore (nohup) stays ignored.
+    before = {s: signal.signal(s, leave) for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+              if signal.getsignal(s) != signal.SIG_IGN}
     try:
         try:
             p = subprocess.Popen([str(root / "scripts/check")], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
         except OSError as e:
+            if noted:
+                sys.exit(128 + noted)
             return 3, "scripts/check cannot run: %s" % e
         try:
+            watching = True
+            if noted:
+                sys.exit(128 + noted)
             out, _ = p.communicate(timeout=CHECK_TIMEOUT)
             return p.returncode, out
         except BaseException as e:
@@ -490,7 +526,7 @@ def hook_session_start(root, data):
         _, baseline, tree = current(root, sid)
         save(path, {"head": head, "blocks": 0, "baseline": baseline, "tree": tree})
     save(root / ".claude/state/latest-session.json", load(path))
-    for old in path.parent.glob("*.json"):
+    for old in [*path.parent.glob("*.json"), *(root / ".claude/state").glob("review-*.diff")]:
         if time.time() - old.stat().st_mtime > 30 * 86400:
             old.unlink()
     return 0

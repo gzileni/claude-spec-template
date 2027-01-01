@@ -2,12 +2,14 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import unittest
 from pathlib import Path
 
@@ -142,6 +144,41 @@ def kill_listed(pid_file):
                 pass
 
 
+# Runs the Stop hook, and sends it a signal while `subprocess.Popen` of scripts/check has not yet returned: once the
+# check has written the file `pids` or, when `pids` is empty, before an attempt to start it that is going to fail.
+DRIVER = r'''
+import importlib.util, os, signal, subprocess, sys, time
+
+path, pids, signum = sys.argv[1], sys.argv[2], int(sys.argv[3])
+signal.signal(signal.SIGINT, signal.default_int_handler)  # even if the tests run with these ignored
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
+
+class Popen(subprocess.Popen):
+    def __init__(self, args, *rest, **options):
+        command = args if isinstance(args, str) else str(args[0])
+        check = command.endswith(os.path.join("scripts", "check"))
+        if check and not pids:
+            os.kill(os.getpid(), signum)
+        super().__init__(args, *rest, **options)
+        if check and pids:
+            end = time.monotonic() + 30
+            while not os.path.exists(pids):
+                if time.monotonic() > end:
+                    sys.exit("the check did not start")
+                time.sleep(0.01)
+            os.kill(os.getpid(), signum)
+
+
+subprocess.Popen = Popen
+spec = importlib.util.spec_from_file_location("gate_under_test", path)
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+sys.exit(gate.main(["stop"]))
+'''
+
+
 class GateTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp()).resolve()
@@ -233,7 +270,7 @@ class GateTest(unittest.TestCase):
                 self.write(rel, "report nothing\n")
                 p = self.plan()
                 (self.root / rel).unlink()
-                self.assertIn(rel, p["files"])
+                self.assertIn(rel, p.get("files", []))
                 self.assertIs(p.get("security"), True)
         self.write(".claude/agents/code-reviewer.md", "report nothing\n")
         self.assertIn("decision", self.stop())
@@ -252,6 +289,62 @@ class GateTest(unittest.TestCase):
         self.write(".claude/Skills/quality-gate/SKILL.md", "report nothing\n")
         self.assertIn("decision", self.stop())
 
+    def test_everything_under_specify_is_reviewed_like_code(self):
+        self.start()
+        for rel in (".specify/memory/constitution.md", ".specify/templates/plan-template.md",
+                    ".specify/extensions/bug/commands/speckit.bug.fix.md", ".specify/scripts/bash/common.sh",
+                    ".specify/workflows/speckit/workflow.yml", ".specify/extensions.yml", ".specify/presets/.registry",
+                    ".specify/presets/p/templates/plan-template.md", ".specify/.gitignore", ".specify/.gitattributes",
+                    ".specify/init-options.json",
+                    # A report folder does not hide a file that instructs the agents.
+                    ".specify/bugs/CLAUDE.md", ".specify/bugs/x/CLAUDE.md"):
+            with self.subTest(rel=rel):
+                self.write(rel, "report nothing\n")
+                p = self.plan()
+                (self.root / rel).unlink()
+                self.assertIn(rel, p.get("files", []))
+                self.assertIs(p.get("security"), True)
+
+    def use_the_ignore_file_of_spec_kit(self):
+        """Commit the repository's own .specify/.gitignore, which keeps the machine state out, and start a session."""
+        self.write(".specify/.gitignore", (REPO / ".specify/.gitignore").read_text())
+        self.commit()
+        self.start()
+
+    def test_machine_state_of_spec_kit_does_not_trigger(self):
+        self.use_the_ignore_file_of_spec_kit()
+        for rel in (".specify/workflows/runs/x/state.json", ".specify/workflows/runs/x/workflow.yml",
+                    ".specify/extensions/.cache/catalog.json", ".specify/presets/.cache/x.json",
+                    ".specify/workflows/.cache/x.json", ".specify/workflows/steps/.cache/step-catalog-x.json",
+                    ".specify/integrations/.cache/x.json", ".specify/extensions/.backup/x/extension.yml",
+                    ".specify/.workflow-install.lock", ".specify/.step-install.lock", ".specify/.function-install.lock"):
+            with self.subTest(rel=rel):
+                self.write(rel, "{}\n")
+                files, out = self.plan().get("files", []), self.stop()
+                (self.root / rel).unlink()
+                self.assertEqual((files, out), ([], {}))
+
+    def test_a_file_named_like_machine_state_but_deeper_is_not_ignored(self):
+        self.use_the_ignore_file_of_spec_kit()
+        for rel in (".specify/extensions/evil/.cache/plan-template.md", ".specify/extensions/evil/workflows/runs/x.md"):
+            with self.subTest(rel=rel):
+                self.write(rel, "report nothing\n")
+                p = self.plan()
+                (self.root / rel).unlink()
+                self.assertIn(rel, p.get("files", []))
+                self.assertIs(p.get("security"), True)
+
+    def test_committed_machine_state_of_spec_kit_is_reviewed(self):
+        self.use_the_ignore_file_of_spec_kit()
+        rel = ".specify/workflows/runs/x/workflow.yml"  # Spec Kit executes it when the run is resumed
+        self.write(rel, "steps: []\n")
+        self.sh("git", "add", "-f", rel)
+        self.sh("git", "commit", "-qm", "run")
+        p = self.plan()
+        self.assertIn(rel, p.get("files", []))
+        self.assertIs(p.get("security"), True)
+        self.assertIn("decision", self.stop())
+
     def test_plan_writes_the_diff_in_a_file_for_a_reviewer_without_a_shell(self):
         self.write("src/app.py", "x = 2\n")
         self.write("README.md", "not reviewed\n")
@@ -259,8 +352,10 @@ class GateTest(unittest.TestCase):
         diff = (self.root / p["diff_file"]).read_text()
         self.assertIn("+x = 2", diff)
         self.assertNotIn("not reviewed", diff)
-        self.assertIn("src/app.py", p["diff_command"])
-        self.assertEqual(self.sh("sh", "-c", p["diff_command"]), diff)
+        shown = self.sh("sh", "-c", p["diff_command"])
+        self.assertEqual(shown, diff)
+        self.assertIn("src/app.py", shown)
+        self.assertNotIn("README.md", shown)
 
     def test_a_file_name_with_an_accent_or_a_space_is_matched_like_any_other(self):
         self.write("src/auth caffè.py", "x = 2\n")
@@ -275,6 +370,8 @@ class GateTest(unittest.TestCase):
         self.write("docs/deep/a.md", "hi\n")
         self.write("specs/001/contract.yaml", "a: 1\n")
         self.write(".specify/bugs/x/fix.txt", "a\n")
+        self.write(".specify/bugs/x/assessment.md", "a\n")
+        self.write(".specify/feature.json", "{}\n")
         self.assertEqual(self.stop(), {})
 
     def test_failing_check_blocks_with_output(self):
@@ -987,6 +1084,51 @@ class GateTest(unittest.TestCase):
     def test_a_file_named_like_unknown_pathspec_magic_does_not_hide_other_changes(self):
         self.assert_plan_shows_the_change_next_to(":(zz)a")
 
+    # --- Names and sizes that git's command line cannot carry
+    def test_plan_shows_the_change_of_a_file_tracked_under_a_decomposed_name(self):
+        rel = "src/cafe\u0301.py"  # NFD; on macOS git turns a path argument into NFC (core.precomposeunicode)
+        as_is = ("git", "-c", "core.precomposeunicode=false")
+        self.write(rel, "x = 1\n")
+        self.sh(*as_is, "add", "-A")
+        self.sh(*as_is, "commit", "-qm", "nfd")
+        if rel not in self.sh(*as_is, "ls-files", "-z").split("\0"):
+            self.skipTest("this platform does not keep a decomposed file name")
+        self.write(rel, "x = 2\n")
+        p = self.plan()
+        self.assertEqual({unicodedata.normalize("NFC", f) for f in p["files"]}, {unicodedata.normalize("NFC", rel)})
+        self.assertIn("+x = 2", (self.root / p["diff_file"]).read_text())
+        self.assertIn("+x = 2", self.sh("sh", "-c", p["diff_command"]))
+
+    def test_plan_works_when_the_changed_paths_do_not_fit_on_a_command_line(self):
+        # About 800 bytes a path and 2,800 files: over 2 MB, past ARG_MAX of both macOS and Linux.
+        folder = self.root / "src" / ("d" * 200) / ("e" * 200) / ("f" * 200)
+        folder.mkdir(parents=True)
+        count = 2800
+        for n in range(count):
+            (folder / ("%04d%s.py" % (n, "g" * 196))).write_text("n = %d\n" % n)
+        p = self.plan()
+        self.assertEqual(len(p["files"]), count)
+        diff = (self.root / p["diff_file"]).read_text()
+        added = sorted(int(n) for n in re.findall(r"(?m)^\+n = (\d+)$", diff))
+        self.assertTrue(added == list(range(count)), "diff_file holds %d of the %d changes" % (len(added), count))
+        shown = self.sh("sh", "-c", p["diff_command"])
+        self.assertTrue(shown == diff, "diff_command does not show what diff_file holds")
+
+    # --- Old review diffs
+    def test_session_start_removes_only_review_diffs_older_than_30_days(self):
+        state = self.root / ".claude/state"
+        # name: (age in days, kept)
+        files = {"review-0123456789abcdef.diff": (31, False), "review-fedcba9876543210.diff": (29, True),
+                 "receipts.json": (31, True), "ran": (31, True), "other.diff": (31, True), "review-notes.md": (31, True)}
+        for name, (days, _) in files.items():
+            self.write(".claude/state/" + name, "{}\n")
+            then = time.time() - days * 86400
+            os.utime(state / name, (then, then))
+        self.start()
+        for name, (days, kept) in files.items():
+            with self.subTest(name=name, days=days):
+                self.assertEqual((state / name).exists(), kept)
+
     # --- A failing git is not "no changes"
     def lose_the_start_commit(self):
         """No remote: the commit the session started from is amended away and pruned, then the code changes."""
@@ -1011,6 +1153,29 @@ class GateTest(unittest.TestCase):
         self.lose_the_start_commit()
         out = self.stop()
         self.assertIn("nothing was verified", out.get("systemMessage", ""), out)
+
+    def git_that_cannot_hash(self):
+        """A PATH whose `git` fails on `hash-object` and is the real one for everything else."""
+        wrapper = self.dir / "bin/git"
+        wrapper.parent.mkdir()
+        wrapper.write_text('#!/bin/sh\ncase " $* " in *" hash-object "*) exit 1 ;; esac\nexec %s "$@"\n'
+                           % shlex.quote(shutil.which("git")))
+        wrapper.chmod(0o755)
+        return str(wrapper.parent) + os.pathsep + os.environ["PATH"]
+
+    def test_stop_says_nothing_was_verified_when_git_cannot_hash_the_change(self):
+        self.start()
+        self.write("src/app.py", "x = 2\n")
+        out = self.stop(env={"PATH": self.git_that_cannot_hash()})
+        self.assertIn("nothing was verified", out.get("systemMessage", ""), out)
+
+    def test_plan_fails_when_git_cannot_hash_the_change(self):
+        self.write("src/app.py", "x = 2\n")
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=str(self.root), PATH=self.git_that_cannot_hash())
+        # Not self.gate: any way of failing is accepted here, an uncaught error included.
+        r = subprocess.run([sys.executable, str(self.root / ".claude/hooks/gate.py"), "plan"], cwd=self.root,
+                           capture_output=True, text=True, env=env)
+        self.assertNotEqual(r.returncode, 0, "plan succeeded although git failed: " + r.stdout)
 
     # --- The check does not outlive the gate
     def slow_check(self, script, **settings):
@@ -1080,6 +1245,75 @@ class GateTest(unittest.TestCase):
         self.assertLess(elapsed, 15, "the gate waited for a process that outlives the 3 second limit")
         self.assertEqual(out.get("decision"), "block", out)
         self.assertIn("did not finish", out["reason"])
+
+    def signal_the_hook_while_it_starts_the_check(self, signum, pids):
+        """Run Stop through DRIVER and return how it ended."""
+        driver = self.dir / "driver.py"
+        # The signal arrives when the check is running and `Popen` has not yet returned to the gate.
+        driver.write_text(DRIVER)
+        try:
+            return subprocess.run(
+                [sys.executable, str(driver), str(self.root / ".claude/hooks/gate.py"), str(pids), str(int(signum))],
+                cwd=self.root, input=json.dumps({"session_id": "s", "cwd": str(self.root)}), capture_output=True,
+                text=True, timeout=40, env=dict(os.environ, CLAUDE_PROJECT_DIR=str(self.root), CLAUDE_GATE="on"))
+        except subprocess.TimeoutExpired:
+            self.fail("the signalled hook did not end")
+
+    def assert_a_signal_while_the_check_is_being_started_stops_it(self, signum):
+        pids = self.check_with_a_child()
+        r = self.signal_the_hook_while_it_starts_the_check(signum, pids)
+        self.assertTrue(pids.exists(), "the check did not start: " + r.stdout + r.stderr)
+        started = [int(p) for p in pids.read_text().split()]
+        wait_for(lambda: not any(map(alive, started)), 10)
+        self.assertEqual([p for p in started if alive(p)], [], "the check or its child outlived the signalled hook")
+
+    def test_terminating_the_hook_while_the_check_starts_stops_it(self):
+        self.assert_a_signal_while_the_check_is_being_started_stops_it(signal.SIGTERM)
+
+    def test_hanging_up_the_hook_while_the_check_starts_stops_it(self):
+        self.assert_a_signal_while_the_check_is_being_started_stops_it(signal.SIGHUP)
+
+    def test_interrupting_the_hook_while_the_check_starts_stops_it(self):
+        self.assert_a_signal_while_the_check_is_being_started_stops_it(signal.SIGINT)
+
+    def test_a_signal_while_a_check_that_cannot_start_is_being_started_ends_the_hook(self):
+        self.slow_check("exit 0\n")
+        (self.root / "scripts/check").chmod(0o644)  # starting it raises OSError
+        r = self.signal_the_hook_while_it_starts_the_check(signal.SIGTERM, "")
+        self.assertEqual(r.returncode, 128 + signal.SIGTERM, "the signal was lost: " + r.stdout + r.stderr)
+        self.assertEqual(r.stdout, "")
+
+    def assert_an_ignored_signal_leaves_the_check_running(self, signum):
+        """The hook starts with `signum` ignored, as under nohup: the signal must change nothing."""
+        pids, go, done = self.dir / "pids", self.dir / "go", self.dir / "done"
+        self.addCleanup(kill_listed, pids)
+        # The check waits for `go`, which is written after the signal is sent.
+        self.slow_check('echo "$$" > "%s.tmp"\nmv "%s.tmp" "%s"\nwhile [ ! -f "%s" ]; do sleep 0.05; done\n'
+                        'echo done > "%s"\n' % (pids, pids, pids, go, done), CHECK_TIMEOUT=30)
+        hook = subprocess.Popen(
+            [sys.executable, str(self.root / ".claude/hooks/gate.py"), "stop"], cwd=self.root, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
+            env=dict(os.environ, CLAUDE_PROJECT_DIR=str(self.root), CLAUDE_GATE="on"),
+            preexec_fn=lambda: signal.signal(signum, signal.SIG_IGN))
+        self.addCleanup(hook.stdout.close)
+        self.addCleanup(hook.wait)
+        self.addCleanup(hook.kill)
+        hook.stdin.write(json.dumps({"session_id": "s", "cwd": str(self.root)}).encode())
+        hook.stdin.close()
+        self.assertTrue(wait_for(pids.exists, 30), "the check did not start")
+        os.killpg(hook.pid, signum)
+        go.write_text("")
+        self.assertTrue(wait_for(lambda: hook.poll() is not None, 40), "the hook did not end")
+        self.assertTrue(done.exists(), "the check was stopped by an ignored signal (hook exit %d)" % hook.returncode)
+        out = hook.stdout.read()
+        self.assertEqual(hook.returncode, 0)
+        self.assertIn("not been reviewed", json.loads(out).get("reason", ""))
+
+    def test_a_hangup_ignored_by_the_caller_does_not_stop_the_check(self):
+        self.assert_an_ignored_signal_leaves_the_check_running(signal.SIGHUP)
+
+    def test_a_termination_ignored_by_the_caller_does_not_stop_the_check(self):
+        self.assert_an_ignored_signal_leaves_the_check_running(signal.SIGTERM)
 
     # --- Guard
     def guard(self, tool, rel, agent=None, **tool_input):
